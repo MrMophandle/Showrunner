@@ -10,7 +10,7 @@ export type EventKind =
   | "step_progress" | "step_waiting" | "script_line"
   | "agent_query" | "agent_tool_call" | "agent_result"
   | "loop_iteration" | "panel_round"
-  | "gate_opened" | "gate_answered"
+  | "gate_opened" | "gate_answered" | "gate_returned"
   | "input_changed";
 
 export type Emit = (kind: EventKind, payload: Record<string, unknown>) => Promise<void>;
