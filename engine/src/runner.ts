@@ -183,9 +183,10 @@ export function lastGateEvent(events: Event[], stepId: StepId): Event | undefine
  *  (spec 2026-12-09 §3.3): the non-gate steps downstream of `to` that have a status, which `goBack`
  *  resets, the approved gates strictly between the two, which keep their approvals and are walked
  *  past, and `agents`, the reset steps that are agent steps, which rerun whether or not anything
- *  was edited because an agent step is never served from cache. The refusals it answers are the four that depend only on the log and the pipeline
- *  (§3.2 items 3, 5, 6, 7), in the same words `goBack` throws them with; the console's preview
- *  route shows the answer beside the select before the showrunner clicks. */
+ *  was edited because an agent step is never served from cache. The refusals it answers are the
+ *  four that depend only on the log and the pipeline (§3.2 items 3, 5, 6, 7), in the same words
+ *  `goBack` throws them with; the console's preview route shows the answer beside the select
+ *  before the showrunner clicks. */
 export function planGoBack(pipeline: Pipeline, events: Event[], from: StepId, to: StepId): GoBackPlan {
   const state = deriveRunState(events);
   if (!state.openGate || state.openGate.stepId !== from) {
@@ -416,9 +417,9 @@ async function execute(opts: RunOptions): Promise<RunResult> {
       }
 
       // The batch: this step, plus — when it is an agent step and the cap allows — every later
-      // agent step in `ordered` whose whole upstream closure is completed or bypassed. Only agent steps are
-      // batched, so a script, guard, gate or loop step is always a batch of one, which is exactly
-      // the sequential path this code replaced.
+      // agent step in `ordered` whose whole upstream closure is completed or bypassed. Only agent
+      // steps are batched, so a script, guard, gate or loop step is always a batch of one, which is
+      // exactly the sequential path this code replaced.
       const concurrency = Math.max(1, opts.concurrency ?? 1);
       const batch: Step[] = [step];
       if (step.kind === "agent" && concurrency > 1) {
@@ -426,7 +427,11 @@ async function execute(opts: RunOptions): Promise<RunResult> {
           if (batch.length >= concurrency) break;
           if (later === step || later.kind !== "agent" || batch.includes(later)) continue;
           if ((state.steps[later.id] ?? "pending") !== "pending") continue;
-          const ready = [...(upstream.get(later.id) ?? [])].every((d) => ["completed", "bypassed"].includes(state.steps[d] ?? "pending"));
+          let ready = true;
+          for (const d of upstream.get(later.id) ?? []) {
+            const st = state.steps[d] ?? "pending";
+            if (st !== "completed" && st !== "bypassed") { ready = false; break; }
+          }
           if (!ready) continue;
           if (later.when && !(await later.when(ctx))) {
             await emitFor(later.id)("step_skipped", { reason: BYPASS_REASON });

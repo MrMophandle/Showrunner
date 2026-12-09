@@ -137,8 +137,9 @@ export function deriveRunState(events: Event[]): RunState {
         break;
       case "gate_opened":
         if (id) {
-          // A malformed attempt must not poison the cap comparison with NaN, which would make
-          // `attempts >= maxAttempts` false forever and let the gate reopen without limit.
+          // A malformed attempt must not poison the attempt number with NaN: `runGateStep` opens
+          // the next attempt as this number plus one, and `answerGate` compares a tab's
+          // `expectedAttempt` against it, so NaN would make every answer a stale one.
           const raw = Number(e.payload["attempt"] ?? 1);
           const attempt = Number.isFinite(raw) ? raw : 1;
           s.steps[id] = "waiting";

@@ -1042,7 +1042,7 @@ export function createApp(
     if (!Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
     const held = await readLock(ctx, id, run);
     if (held?.alive === true) return c.json({ error: `run ${run} is held by pid ${held.pid}` }, 409);
-    let result: { reset: string[]; crossedGates: string[] };
+    let result: { reset: string[]; crossedGates: string[]; agents: string[] };
     try {
       result = await goBack(pipelineFor(ctx, id), logOf(ctx, id, run), run, from, to, {
         notes, by: ctx.operator, revise, expectedAttempt: expectedAttempt as number,

@@ -124,7 +124,7 @@ For s02e03 as it stood on 2026-12-08, an as-is return from `audio-gate` to `scri
 
 ### 4.1 `POST /api/shows/:show/episodes/:id/runs/:run/go-back`
 
-Body `{ from: string, to: string, notes: string, revise: boolean, expectedAttempt: number }`. Shape refusals are 400 with the wording family of the gate route (`from must be a non-empty string`, `to must be a non-empty string`, `notes must be a string`, `revise must be true or false`, `expectedAttempt must be an integer`). A held lock is a 409 (`run <run> is held by pid <n>`), as for every other move. An engine refusal is a 409 carrying the engine's message. On success the route spawns a worker, as `withdraw` does, and answers `{ runId, pid, reset, crossedGates }`. A read-only show refuses it in the middleware like every other POST.
+Body `{ from: string, to: string, notes: string, revise: boolean, expectedAttempt: number }`. Shape refusals are 400 with the wording family of the gate route (`from must be a non-empty string`, `to must be a non-empty string`, `notes must be a string`, `revise must be true or false`, `expectedAttempt must be an integer`). A held lock is a 409 (`run <run> is held by pid <n>`), as for every other move. An engine refusal is a 409 carrying the engine's message. On success the route spawns a worker, as `withdraw` does, and answers `{ runId, pid, reset, crossedGates, agents }`, the engine's two lists and its agent subset (§3.3) beside the worker's pid. A read-only show refuses it in the middleware like every other POST.
 
 ### 4.2 `GET /api/shows/:show/episodes/:id/runs/:run/go-back?to=<gate>`
 
