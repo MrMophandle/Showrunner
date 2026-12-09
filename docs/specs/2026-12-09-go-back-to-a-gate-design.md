@@ -69,10 +69,10 @@ The returned `reset` is the list from step 1 in pipeline order; `crossedGates` i
 
 ```ts
 export function planGoBack(pipeline: Pipeline, events: Event[], from: StepId, to: StepId):
-  { ok: true; reset: StepId[]; crossedGates: StepId[] } | { ok: false; error: string }
+  { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[] } | { ok: false; error: string }
 ```
 
-Pure: it runs refusals 3, 5, 6 and 7 of §3.2 against `deriveRunState(events)` and returns `{ ok: false, error }` with the same wording instead of throwing, or the two lists `goBack` would produce. `goBack` calls it so the two cannot disagree. The console's preview route (§4.2) calls it so the page can say what a click will do before the click.
+Pure: it runs refusals 3, 5, 6 and 7 of §3.2 against `deriveRunState(events)` and returns `{ ok: false, error }` with the same wording instead of throwing, or the two lists `goBack` would produce, plus `agents: StepId[]`, the reset steps that are agent steps, which rerun regardless of edits. `goBack` calls it so the two cannot disagree. The console's preview route (§4.2) calls it so the page can say what a click will do before the click.
 
 ### 3.4 What `deriveRunState` does with `gate_returned`
 
@@ -80,9 +80,9 @@ In `engine/src/state.ts`, a new case:
 
 - `delete s.openGate` — the run no longer waits on `from`.
 - `delete s.steps[from]; delete s.results[from]` — `from` returns to pending, so the pass reaches it again once the work upstream of it is redone, and it opens again on its own ordinary message.
-- `s.gateAttempts[from]` is **left as it is.** The reopen of `from` therefore carries the next attempt number. **This amends the chat design of 2026-12-09, which said a return "does not spend one of its attempts."** The attempt number is the protection `answerGate` has against a tab left open across a change: a tab still showing audio-gate attempt 1 (the mix the showrunner heard before going back) must not be able to approve audio-gate attempt 1 again once that is a different mix. The cap is unaffected in practice: `runGateStep` consults `maxAttempts` only on the rejection path, so a return by itself can never fail a gate, and it costs one number towards a cap that only a later rejection can reach.
+- `s.gateAttempts[from]` is **left as it is.** The reopen of `from` therefore carries the next attempt number. **This amends the chat design of 2026-12-09, which said a return "does not spend one of its attempts."** The attempt number is the protection `answerGate` has against a tab left open across a change: a tab still showing audio-gate attempt 1 (the mix the showrunner heard before going back) must not be able to approve audio-gate attempt 1 again once that is a different mix. The cap is unaffected: after this spec's fix wave the cap counts rejections (`gate_answered` with `approved: false`), not opens, so a return costs nothing towards it and `rejected N times` states the true count.
 - When `revise` is false: `delete s.steps[to]; delete s.results[to]` — the target's approval leaves the projection, so the pass reaches `to` as a pending step. When `revise` is true the `gate_answered` that follows does this work the way every rejection does, and this case touches `to` not at all.
-- `s.results[\`${to}:returned\`] = { from, notes, by }` — the record the reopened gate's message is built from (§3.5). Cleared again by the `gate_answered` that eventually answers `to` (approve or reject), so a second return later in the same run shows only its own notes.
+- `s.results[\`${to}:returned\`] = { from, notes, by }` — the record the reopened gate's message is built from (§3.5). Cleared by the next `gate_answered` on `to`: for an as-is return that is the showrunner's eventual answer at the reopened gate; for a revise return it is the withdrawn rejection `goBack` writes at once, so the reopened gate carries the notes in its rejections list and not under this key. Either way, a second return later in the same run shows only its own notes.
 
 ### 3.5 What `runGateStep` does on the way back
 
@@ -105,7 +105,11 @@ The paragraph is built from `ctx.results["<to>:returned"]` and is absent when th
 
 ### 3.6 What the pass does afterwards
 
-Nothing new. Once `goBack` has written its events the next `run()` replays the log: the reset steps are pending and run again in order (a script step whose inputs and outputs are unchanged is served from cache, as today); crossed gates complete on their recorded approvals through the branch of `runGateStep` that already exists for that; `to` opens (§3.5) or runs its fix path (§3.2 step 3); and after `to` is approved the pass continues through the crossed gates to `from`, which opens again as a fresh attempt.
+Nothing new beyond the readiness rule at the end of this section. Once `goBack` has written its events the next `run()` replays the log: the reset steps are pending and run again in order (a script step whose inputs and outputs are unchanged is served from cache, as today); crossed gates keep their `completed` status and the pass skips them without re-executing the gate step; `to` opens (§3.5) or runs its fix path (§3.2 step 3); and after `to` is approved the pass continues through the crossed gates to `from`, which opens again as a fresh attempt.
+
+Agent steps are never served from cache, so an as-is return reruns every reset agent step whatever was edited: on the s02e03 example, `publish-copy` and `tts-script`. The rebuilt manifest decides whether `tts-generate` hits its per-segment cache. `tts-script` rebuilds the manifest from the cast index, so a guest take picked at the casting gate that differs from the index's voice is recast from the index; the preview says so whenever `casting-gate` is crossed (§5.1), and the durable fix — writing the pick into the index at approval — is Plan L2's.
+
+A reset step is ready to run only when every step in its transitive upstream closure is completed or bypassed; before this spec the batcher checked direct dependencies only, which let a step downstream of a crossed gate run ahead of the redo it depends on.
 
 For s02e03 as it stood on 2026-12-08, an as-is return from `audio-gate` to `script-gate` resets, in pipeline order: `publish-copy`, `write-commit`, `refs-ready`, `tts-script`, `validate-manifest`, `tts-generate`, `truncation-qc`, `pace-qc`, `breath-qc`, `audio-mix`. `casting-gate` is the one crossed gate. After the showrunner edits `script.md` in place and approves the reopened script gate, `publish-copy` runs, `write-commit` makes a second write-phase commit carrying the edit, the manifest is rebuilt, the casting gate is walked past, the changed segments are synthesised, QC and the mix run, and the audio gate opens as attempt 2.
 
@@ -124,7 +128,7 @@ Body `{ from: string, to: string, notes: string, revise: boolean, expectedAttemp
 
 ### 4.2 `GET /api/shows/:show/episodes/:id/runs/:run/go-back?to=<gate>`
 
-Answers `planGoBack` for the run's open gate as `from`: `{ ok: true, reset, crossedGates }` or `{ ok: false, error }`, both as 200, because a refusal here is an answer the page shows beside the select and not a failure of the request. Reads only; allowed on a read-only show.
+Answers `planGoBack` for the run's open gate as `from`: `{ ok: true, reset, crossedGates, agents }` or `{ ok: false, error }`, both as 200, because a refusal here is an answer the page shows beside the select and not a failure of the request. Reads only; allowed on a read-only show.
 
 ### 4.3 `GateView` gains two fields
 
@@ -143,7 +147,7 @@ returnable: { stepId: string; purpose: string }[];
 handEdits: { path: string; recordedBy: string }[];
 ```
 
-`gateView` in `console/server/gates.ts` fills both. `returnable` is computed from `describePipeline` and the derived state with the same upstream test §3.2 uses. `handEdits` is `handEdits(ctx, paths)` from the engine's provenance module over the gate's `markdown` artifacts, with a `RunContext` of `{ runId, episodeId, showRoot, results: {}, events }`.
+`gateView` in `console/server/gates.ts` fills both. `returnable` is the set of gates for which `planGoBack` answers `ok` with the open gate as `from`, so the page and the engine cannot disagree about what may be returned to. `handEdits` is `handEdits(ctx, paths)` from the engine's provenance module over the gate's `markdown` artifacts, with a `RunContext` of `{ runId, episodeId, showRoot, results: {}, events }`.
 
 ## 5 · The Gate page
 
@@ -154,7 +158,7 @@ Below the approve and reject buttons in the "your answer" section, when `view.re
 - a select, "to", listing `returnable` as `<stepId> — <purpose>`, with a leading "choose a gate…" row;
 - the existing notes box is shared: going back needs notes, and the button says so when the box is empty, in the wording the reject button already uses for its own case ("going back needs notes — the reopened gate shows them");
 - a checkbox, unchecked by default: **"revise with the writer and the review panel first"**, with the one-line explanation under it: "Unchecked, the gate reopens as it is and you edit in place. Checked, your notes go to that gate's fix agent and its re-run set before it reopens.";
-- the preview: as soon as a gate is chosen the page calls §4.2 and prints, under the select, "these run again: <reset list>" and, when there are any, "these gates keep their approvals and are not re-asked: <crossedGates>". When the answer is `{ ok: false }` the error is printed there instead and the button stays disabled;
+- the preview: as soon as a gate is chosen the page calls §4.2 and prints, under the select, "these run again: <reset list>" and, when there are any, "these gates keep their approvals and are not re-asked: <crossedGates>". Under that line, when `agents` is non-empty, "these agent steps run again whether or not you edited anything, because agent steps are never served from cache: <agents>"; and when `crossedGates` includes `casting-gate`, "the speech manifest is rebuilt from the cast index, so a guest take picked at the casting gate that differs from the index's voice is recast from the index". When the answer is `{ ok: false }` the error is printed there instead and the button stays disabled;
 - the button, **"go back to <stepId>"**, disabled until a gate is chosen, the preview has answered `ok`, and the notes box has words. It posts §4.1 with `expectedAttempt: view.attempt`, then navigates to the run page the way approve and reject do.
 
 The reject button's existing guard against leaving typed notes behind when opening the editor covers the shared notes box without change.
@@ -193,3 +197,4 @@ Console, in `console/test/app.test.ts` and `console/test/gates.test.ts`: the POS
 ## 8 · Change log
 
 - 2026-12-09: written from the chat design of 2026-12-09, with one amendment: the returned-from gate's attempt number increments (§3.4), where the chat design said it would not.
+- 2026-12-09: the fix wave after the whole-branch review. The gate attempt cap counts rejections, not opens (§3.4); a batch candidate is ready only when its transitive upstream closure is done (§3.6); `planGoBack` returns `agents` (§3.3, §4.2); the preview names the agent steps that rerun and warns when `casting-gate` is crossed (§5.1); and the prose of §3.4, §3.6 and §4.3 is corrected to match the code.
