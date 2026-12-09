@@ -410,7 +410,7 @@ describe("goBack", () => {
   it("as is: resets the work downstream of the target, keeps the crossed gate, reopens the target at once with the notes, and later reopens the gate it left as the next attempt", async () => {
     const { pipeline, log, ctx, executors, calls } = await goBackSetup();
     const result = await goBack(pipeline, log, "r1", "g3", "g", { notes: "scene two reads wrong aloud", by: "t", revise: false, expectedAttempt: 1 });
-    expect(result).toEqual({ reset: ["after", "last"], crossedGates: ["g2"] });
+    expect(result).toEqual({ reset: ["after", "last"], crossedGates: ["g2"], agents: [] });
     const events = await log.read();
     expect(events.filter((e) => e.kind === "step_reset").map((e) => [e.stepId, e.payload["by"]])).toEqual([["after", "goback:g3"], ["last", "goback:g3"]]);
     const returned = events.filter((e) => e.kind === "gate_returned");
@@ -474,8 +474,8 @@ describe("goBack", () => {
     await run({ pipeline, ctx: ctx2, log: log2, executors });
     await answerGate(log2, "r1", "g", { approved: false, notes: "no", by: "t" });
     expect(await run({ pipeline, ctx: ctx2, log: log2, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
-    // An empty log is refused before anything is read from it.
     await expect(goBack(pipeline, log2, "r1", "g", "g", ok)).rejects.toThrow(/not upstream/);
+    // An empty log is refused before anything is read from it.
     const empty = new EventLog(EventLog.logPath(root2, "s02e01", "r9"));
     await expect(goBack(pipeline, empty, "r9", "g3", "g", ok)).rejects.toThrow(/no run in the log/);
   });
@@ -515,15 +515,37 @@ describe("goBack", () => {
     expect(planGoBack(pipeline, returned, "g3", "g")).toEqual({ ok: false, error: 'gate "g" is not approved on run r1' });
   });
 
+  it("counts rejections, not opens, towards maxAttempts: a return does not spend the gate's only rejection", async () => {
+    // g3 with maxAttempts 2 and a fix agent. It opens at attempt 1, the showrunner returns from it
+    // to g, and it reopens at attempt 2. Under the cap that counted opens, that one rejection
+    // would have failed g3 as "rejected 2 times"; the cap counts rejections, so it does not.
+    const base = goBackPipeline();
+    const pipeline: Pipeline = { name: "p", steps: base.steps.map((s) => s.id === "g3"
+      ? { ...(s as GateStep), maxAttempts: 2, onReject: { kind: "agent", id: "fix3", promptFile: "f3.md", model: "m", allowedTools: [], context: "fresh" } }
+      : s) };
+    const { log, ctx, executors, calls } = await goBackSetup();
+    await goBack(pipeline, log, "r1", "g3", "g", { notes: "back", by: "t", revise: false });
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
+    await answerGate(log, "r1", "g", { approved: true, by: "t" });
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2 } });
+
+    await answerGate(log, "r1", "g3", { approved: false, notes: "first", by: "t" });
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 3 } });
+    expect(calls.filter((c) => c.startsWith("fix3"))).toHaveLength(1);
+
+    await answerGate(log, "r1", "g3", { approved: false, notes: "second", by: "t" });
+    expect(await run({ pipeline, ctx, log, executors })).toEqual({ status: "failed", stepId: "g3", error: "rejected 2 times" });
+  });
+
   it("planGoBack agrees with goBack and writes nothing", async () => {
     const { pipeline, log } = await goBackSetup();
     const before = (await log.read()).length;
     const plan = planGoBack(pipeline, await log.read(), "g3", "g");
-    expect(plan).toEqual({ ok: true, reset: ["after", "last"], crossedGates: ["g2"] });
+    expect(plan).toEqual({ ok: true, reset: ["after", "last"], crossedGates: ["g2"], agents: [] });
     expect((await log.read()).length).toBe(before);
     expect(planGoBack(pipeline, await log.read(), "g2", "g")).toEqual({ ok: false, error: 'gate "g2" is not open on run r1' });
     expect(planGoBack(pipeline, await log.read(), "g3", "nope")).toEqual({ ok: false, error: '"nope" is not a gate of this pipeline' });
     const real = await goBack(pipeline, log, "r1", "g3", "g", { notes: "n", by: "t", revise: false });
-    expect(real).toEqual({ reset: (plan as { reset: string[] }).reset, crossedGates: (plan as { crossedGates: string[] }).crossedGates });
+    expect(real).toEqual({ reset: (plan as { reset: string[] }).reset, crossedGates: (plan as { crossedGates: string[] }).crossedGates, agents: (plan as { agents: string[] }).agents });
   });
 });
