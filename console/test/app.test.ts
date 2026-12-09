@@ -658,6 +658,88 @@ describe("the actions", () => {
     store.close();
   });
 
+  it("GET …/go-back?to= previews what a return would do, and answers a refusal as data", async () => {
+    const { root, app, store } = await appWith(await makeShow());
+    const approved = (stepId: string) => ([
+      { stepId, kind: "gate_opened", payload: { attempt: 1, message: `approve ${stepId}` } },
+      { stepId, kind: "gate_answered", payload: { approved: true, attempt: 1, by: "console:test" } },
+    ]);
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      ...approved("outline-gate"),
+      { stepId: "draft", kind: "step_completed", payload: { result: "ok" } },
+      ...approved("script-gate"),
+      { stepId: "publish-copy", kind: "step_completed", payload: { result: "ok" } },
+      { stepId: "write-commit", kind: "step_completed", payload: { result: "COMMIT_OK abc" } },
+      { stepId: "tts-script", kind: "step_completed", payload: { result: "ok" } },
+      ...approved("casting-gate"),
+      { stepId: "audio-mix", kind: "step_completed", payload: { result: "ok" } },
+      { stepId: "audio-gate", kind: "gate_opened", payload: { attempt: 1, message: "listen" } },
+    ]);
+    const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=script-gate");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, reset: ["publish-copy", "write-commit", "tts-script", "audio-mix"], crossedGates: ["casting-gate"] });
+    const bad = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=image-gate");
+    expect(bad.status).toBe(200);
+    expect(await bad.json()).toEqual({ ok: false, error: 'gate "image-gate" is not upstream of gate "audio-gate"' });
+    expect((await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back")).status).toBe(400);
+    store.close();
+  });
+
+  it("POST …/go-back closes the open gate, resets downstream of the target, keeps the crossed gate, and spawns", async () => {
+    const { root, app, store } = await appWith(await makeShow());
+    const approved = (stepId: string) => ([
+      { stepId, kind: "gate_opened", payload: { attempt: 1, message: `approve ${stepId}` } },
+      { stepId, kind: "gate_answered", payload: { approved: true, attempt: 1, by: "console:test" } },
+    ]);
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      ...approved("script-gate"),
+      { stepId: "tts-script", kind: "step_completed", payload: { result: "ok" } },
+      ...approved("casting-gate"),
+      { stepId: "audio-gate", kind: "gate_opened", payload: { attempt: 1, message: "listen" } },
+    ]);
+    const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json({ from: "audio-gate", to: "script-gate", notes: "scene two reads wrong aloud", revise: false, expectedAttempt: 1 }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { runId: string; pid: number; reset: string[]; crossedGates: string[] };
+    expect(body).toMatchObject({ runId: "r1", reset: ["tts-script"], crossedGates: ["casting-gate"] });
+    expect(typeof body.pid).toBe("number");
+    const events = await logEvents(root, "r1");
+    const returned = events.find((e) => e.kind === "gate_returned");
+    expect(returned).toMatchObject({ stepId: "audio-gate", payload: { to: "script-gate", notes: "scene two reads wrong aloud", by: "console:test", revise: false, attempt: 1 } });
+    expect(events.filter((e) => e.kind === "step_reset").map((e) => [e.stepId, e.payload["by"]])).toEqual([["tts-script", "goback:audio-gate"]]);
+    expect(events.filter((e) => e.kind === "gate_answered" && e.stepId === "script-gate")).toHaveLength(1);
+    store.close();
+  });
+
+  it("POST …/go-back refuses bad shapes with 400, a held lock and an engine refusal with 409", async () => {
+    const { root, app, store } = await appWith(await makeShow());
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "outline-gate", kind: "gate_opened", payload: { attempt: 1, message: "approve" } },
+    ]);
+    const good = { from: "outline-gate", to: "outline-gate", notes: "n", revise: false, expectedAttempt: 1 };
+    for (const [bad, message] of [
+      [{ ...good, from: "" }, "from must be a non-empty string"],
+      [{ ...good, to: 3 }, "to must be a non-empty string"],
+      [{ ...good, notes: 1 }, "notes must be a string"],
+      [{ ...good, revise: "yes" }, "revise must be true or false"],
+      [{ ...good, expectedAttempt: 1.5 }, "expectedAttempt must be an integer"],
+    ] as const) {
+      const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(bad));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: message });
+    }
+    const refused = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(good));
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'gate "outline-gate" is not upstream of gate "outline-gate"' });
+    await writeLock(root, "s02e01", "r1", process.pid);
+    const held = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(good));
+    expect(held.status).toBe(409);
+    expect(await held.json()).toMatchObject({ error: expect.stringContaining("is held by pid") });
+    store.close();
+  });
+
   it("POST …/continue replays a crashed run, and refuses one that is finished or waiting", async () => {
     const { root, app, store } = await appWith(await makeShow());
     await seedRun(root, "s02e01", "r1", [

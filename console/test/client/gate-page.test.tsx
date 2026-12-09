@@ -98,6 +98,8 @@ function gateView(over: Partial<GateView> = {}): GateView {
     artifacts: [{ kind: "markdown", label: "script.md", path: SCRIPT_PATH, url: SCRIPT_URL }],
     verdicts: {},
     rejections: [],
+    returnable: [],
+    handEdits: [],
     ...over,
   };
 }

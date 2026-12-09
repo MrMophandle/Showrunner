@@ -1,7 +1,7 @@
 import path from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import {
-  deriveRunState, describePipeline, episodePipeline, formatFilename, mixFilename, parseEpisodeId,
+  deriveRunState, describePipeline, episodePipeline, formatFilename, handEdits, mixFilename, parseEpisodeId,
   slugName, type ShowConfig,
 } from "@showrunner/engine";
 import type { CastingGuest, GateArtifact, GateView } from "../shared/types.js";
@@ -249,6 +249,39 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
   // other gate asks about one artifact and has nothing to choose between.
   const casting = gate.stepId === "casting-gate" ? await castingOf(ctx, episodeId) : undefined;
 
+  // The gates the showrunner may go back to from here (spec 2026-12-09 §4.3): upstream of the open
+  // gate — the open gate is downstream of them — and approved, meaning their last gate event in
+  // this run is an approval. Pipeline order is the description's order.
+  const downstream = (id: string): Set<string> => {
+    const marked = new Set<string>([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const step of description.steps) {
+        if (marked.has(step.id)) continue;
+        if (step.dependsOn.some((d) => marked.has(d))) { marked.add(step.id); grew = true; }
+      }
+    }
+    return marked;
+  };
+  const lastGateEvent = new Map<string, (typeof events)[number]>();
+  for (const e of events) {
+    if (e.stepId !== undefined && (e.kind === "gate_opened" || e.kind === "gate_answered" || e.kind === "gate_returned")) lastGateEvent.set(e.stepId, e);
+    if (e.kind === "gate_returned" && typeof e.payload["to"] === "string" && e.payload["revise"] !== true) lastGateEvent.set(e.payload["to"], e);
+  }
+  const returnable = description.steps
+    .filter((s) => s.kind === "gate" && s.id !== gate.stepId && downstream(s.id).has(gate.stepId))
+    .filter((s) => { const last = lastGateEvent.get(s.id); return last?.kind === "gate_answered" && last.payload["approved"] === true; })
+    .map((s) => ({ stepId: s.id, purpose: s.purpose ?? "" }));
+
+  // The markdown artifacts edited since the step that wrote them (§5.3), by the engine's own test.
+  const artifacts = await gateArtifacts(ctx, episodeId, gate.stepId);
+  const edited = await handEdits(
+    { runId, episodeId, showRoot: ctx.showRoot, results: {}, events },
+    artifacts.filter((a) => a.kind === "markdown").map((a) => a.path),
+  );
+  const handEdited = edited.map((h) => ({ path: h.file, recordedBy: h.recordedBy }));
+
   return {
     episodeId,
     runId,
@@ -257,9 +290,11 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
     openedAt: gate.openedAt,
     purpose,
     message: gate.message,
-    artifacts: await gateArtifacts(ctx, episodeId, gate.stepId),
+    artifacts,
     verdicts,
     rejections,
+    returnable,
+    handEdits: handEdited,
     ...(maxAttempts !== undefined ? { maxAttempts } : {}),
     ...(round !== undefined ? { round } : {}),
     ...(casting !== undefined ? { casting } : {}),
