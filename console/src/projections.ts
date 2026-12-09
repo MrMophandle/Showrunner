@@ -848,7 +848,25 @@ export function engineDrift(started: string | undefined, now: string | undefined
 
 /** The preview the Gate page fetches before a "go back" is clicked (spec 2026-12-09 §5.1): the
  *  server's `GET …/go-back?to=` answer, or null while it is still loading. */
-export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[] } | { ok: false; error: string } | null;
+export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[]; agents: string[] } | { ok: false; error: string } | null;
+
+/** The warnings the Gate page prints under the preview's "these run again" line (spec 2026-12-09
+ *  §5.1), one sentence per entry, or none. The first names the reset agent steps: an agent step is
+ *  never served from cache, so each one reruns even when the showrunner edited nothing. The second
+ *  appears when the return crosses `casting-gate`: `tts-script` rebuilds the speech manifest from
+ *  the cast index, so a guest take picked at the casting gate that differs from the index's voice
+ *  is lost (the controller's ruling of 2026-12-09 discloses this and leaves the fix to Plan L2). */
+export function goBackPreviewLines(preview: GoBackPreview): string[] {
+  if (preview === null || !preview.ok) return [];
+  const lines: string[] = [];
+  if (preview.agents.length > 0) {
+    lines.push(`these agent steps run again whether or not you edited anything, because agent steps are never served from cache: ${preview.agents.join(", ")}`);
+  }
+  if (preview.crossedGates.includes("casting-gate")) {
+    lines.push("the speech manifest is rebuilt from the cast index, so a guest take picked at the casting gate that differs from the index's voice is recast from the index");
+  }
+  return lines;
+}
 
 /** Whether the go-back button may be pressed, and if not, the one sentence that says why — printed
  *  under the button in the place the reject button prints its own reason. A function and not an

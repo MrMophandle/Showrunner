@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { CastingGuest, GateArtifact, GateView } from "../../shared/types.js";
 import { ApiError, editHref, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey, useTextApi, type DirEntry } from "../api.js";
-import { composeNotesWithFlags, gateSummaryLine, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
+import { composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
 import { AudioSeek } from "../components/AudioSeek.js";
 import { AutoTextarea } from "../components/AutoTextarea.js";
 import { ContactSheet } from "../components/ContactSheet.js";
@@ -360,22 +360,36 @@ export function Gate() {
   useEffect(() => () => { if (redirect.current !== null) clearTimeout(redirect.current); }, []);
 
   // The go-back control's three inputs (spec 2026-12-09 §5.1). `preview` is the server's answer
-  // for the chosen gate, null while loading; it is refetched whenever the choice changes and
-  // cleared when the choice is cleared, so the sentence under the select never describes a gate
-  // other than the one in the select.
+  // for the chosen gate, null while loading. The page refetches it whenever the choice changes or
+  // the gate reopens at another attempt, and clears it when the choice is cleared, so the sentence
+  // under the select never describes a gate other than the one in the select.
   const [goBackTo, setGoBackTo] = useState("");
   const [revise, setRevise] = useState(false);
   const [preview, setPreview] = useState<GoBackPreview>(null);
+  const attemptNow = gate.data?.attempt;
   useEffect(() => {
     if (goBackTo === "") { setPreview(null); return; }
     let live = true;
     setPreview(null);
     fetch(`${base}/go-back?to=${encodeURIComponent(goBackTo)}`)
-      .then(async (res) => res.json() as Promise<GoBackPreview>)
+      .then(async (res): Promise<GoBackPreview> => {
+        // A non-ok answer is shown as a refusal: the route's own `{ ok: false, error }` body when
+        // it sent one, and otherwise the status, so a 500's HTML is never read as a plan.
+        if (res.ok) return await res.json() as GoBackPreview;
+        const body: unknown = await res.json().catch(() => null);
+        if (typeof body === "object" && body !== null && (body as { ok?: unknown }).ok === false) return body as GoBackPreview;
+        return { ok: false, error: `the preview answered ${res.status}` };
+      })
       .then((p) => { if (live) setPreview(p); })
       .catch((err: unknown) => { if (live) setPreview({ ok: false, error: err instanceof Error ? err.message : String(err) }); });
     return () => { live = false; };
-  }, [base, goBackTo]);
+  }, [base, goBackTo, attemptNow]);
+  // A refetched view can drop the chosen gate from `returnable` (the gate moved, or the target's
+  // approval no longer stands), and the select would then hold a value it has no option for. The
+  // choice is cleared, which clears the preview with it.
+  useEffect(() => {
+    if (gate.data !== null && goBackTo !== "" && !gate.data.returnable.some((g) => g.stepId === goBackTo)) setGoBackTo("");
+  }, [gate.data, goBackTo]);
 
   // A notice, never a refetch, for the run's log: see the file header. A `file` message is the one
   // exception, and it is not an exception to the ruling — it says a file this gate is about was
@@ -579,66 +593,69 @@ export function Gate() {
             gate's step id, so a renamed gate shows an empty list rather than the wrong file
           </p>
         )}
-        {view.artifacts.map((artifact) => (
-          <div className="artifact" key={`${artifact.kind}:${artifact.url}`}>
-            <div className="artifact-head">
-              <span className="artifact-kind">{artifact.kind}</span>
-              <span className="artifact-label mono">{artifact.label}</span>
-              {view.handEdits.some((h) => h.path === artifact.path) && (
-                <span className="action-reason hand-edited">
-                  edited after {view.handEdits.find((h) => h.path === artifact.path)!.recordedBy} wrote it — the review panel did not see this version
-                </span>
-              )}
-              {artifact.listUrl === undefined && (
-                <a className="btn btn-small" href={artifact.url} download>download</a>
-              )}
-              {/* Editable from the gate it is being read at (Ryan's ruling, 2026-10-27), and only
-                  where this console may write: a read-only show refuses the editor's POST the way
-                  it refuses the answer (ruling H-03), so offering the link there would be offering
-                  a button that is refused.
+        {view.artifacts.map((artifact) => {
+          const edit = view.handEdits.find((h) => h.path === artifact.path);
+          return (
+            <div className="artifact" key={`${artifact.kind}:${artifact.url}`}>
+              <div className="artifact-head">
+                <span className="artifact-kind">{artifact.kind}</span>
+                <span className="artifact-label mono">{artifact.label}</span>
+                {edit !== undefined && (
+                  <span className="action-reason hand-edited">
+                    edited after {edit.recordedBy} wrote it — the review panel did not see this version
+                  </span>
+                )}
+                {artifact.listUrl === undefined && (
+                  <a className="btn btn-small" href={artifact.url} download>download</a>
+                )}
+                {/* Editable from the gate it is being read at (Ryan's ruling, 2026-10-27), and only
+                    where this console may write: a read-only show refuses the editor's POST the way
+                    it refuses the answer (ruling H-03), so offering the link there would be
+                    offering a button that is refused.
 
-                  The link asks first when the notes box has words in it. Opening the editor is an
-                  in-app navigation that unmounts this page, and the notes for a rejection or a
-                  go-back exist nowhere but that box until the answer is posted — so the operator who types three
-                  paragraphs and then clicks edit to look at the line they are describing would
-                  lose all of it with nothing to fire on. */}
-              {artifact.kind === "markdown" && canAct && (
-                <Link
-                  className="btn btn-small"
-                  to={editHref(showKey, episodeId, runId, artifact.path)}
-                  onClick={(e) => {
-                    if (notes.trim() !== "" && !window.confirm("You have typed notes. Leave them behind and open the editor?")) e.preventDefault();
-                  }}
-                >edit</Link>
+                    The link asks first when the notes box has words in it. Opening the editor is an
+                    in-app navigation that unmounts this page, and the notes for a rejection or a
+                    go-back exist nowhere but that box until the answer is posted — so the operator
+                    who types three paragraphs and then clicks edit to look at the line they are
+                    describing would lose all of it with nothing to fire on. */}
+                {artifact.kind === "markdown" && canAct && (
+                  <Link
+                    className="btn btn-small"
+                    to={editHref(showKey, episodeId, runId, artifact.path)}
+                    onClick={(e) => {
+                      if (notes.trim() !== "" && !window.confirm("You have typed notes. Leave them behind and open the editor?")) e.preventDefault();
+                    }}
+                  >edit</Link>
+                )}
+              </div>
+              {artifact.kind === "markdown" && <MarkdownArtifact url={artifact.url} version={fileVersions[artifact.path] ?? ""} />}
+              {artifact.kind === "diff" && <DiffArtifact url={artifact.url} />}
+              {(artifact.kind === "json" || artifact.kind === "text") && <TextArtifact url={artifact.url} json={artifact.kind === "json"} label={artifact.label} />}
+              {artifact.kind === "audio" && (
+                <AudioArtifact
+                  artifact={artifact}
+                  casting={view.casting}
+                  picks={picks}
+                  onPick={pick}
+                />
+              )}
+              {artifact.kind === "video" && (
+                <video className="artifact-video" src={artifact.url} controls preload="metadata" />
+              )}
+              {artifact.kind === "images" && artifact.listUrl !== undefined && (
+                <ContactSheet
+                  url={artifact.url}
+                  listUrl={artifact.listUrl}
+                  flags={flags}
+                  onFlagsChange={applyFlags}
+                />
+              )}
+              {artifact.kind === "images" && artifact.listUrl === undefined && (
+                <p className="error-line">this images artifact names a file rather than a directory, which the gate table should never produce</p>
               )}
             </div>
-            {artifact.kind === "markdown" && <MarkdownArtifact url={artifact.url} version={fileVersions[artifact.path] ?? ""} />}
-            {artifact.kind === "diff" && <DiffArtifact url={artifact.url} />}
-            {(artifact.kind === "json" || artifact.kind === "text") && <TextArtifact url={artifact.url} json={artifact.kind === "json"} label={artifact.label} />}
-            {artifact.kind === "audio" && (
-              <AudioArtifact
-                artifact={artifact}
-                casting={view.casting}
-                picks={picks}
-                onPick={pick}
-              />
-            )}
-            {artifact.kind === "video" && (
-              <video className="artifact-video" src={artifact.url} controls preload="metadata" />
-            )}
-            {artifact.kind === "images" && artifact.listUrl !== undefined && (
-              <ContactSheet
-                url={artifact.url}
-                listUrl={artifact.listUrl}
-                flags={flags}
-                onFlagsChange={applyFlags}
-              />
-            )}
-            {artifact.kind === "images" && artifact.listUrl === undefined && (
-              <p className="error-line">this images artifact names a file rather than a directory, which the gate table should never produce</p>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </section>
 
       <section className="gate-verdicts">
@@ -726,7 +743,7 @@ export function Gate() {
                 {view.returnable.map((g) => <option key={g.stepId} value={g.stepId}>{g.stepId} — {g.purpose}</option>)}
               </select>
               <label className="go-back-revise">
-                <input type="checkbox" checked={revise} disabled={busy !== null} onChange={(e) => { setRevise(e.target.checked); }} />
+                <input type="checkbox" checked={revise} disabled={busy !== null || gone !== null} onChange={(e) => { setRevise(e.target.checked); }} />
                 {" "}revise with the writer and the review panel first
               </label>
               <p className="quiet">
@@ -738,6 +755,7 @@ export function Gate() {
                   {preview.crossedGates.length > 0 && <>. these gates keep their approvals and are not re-asked: {preview.crossedGates.join(", ")}</>}
                 </p>
               )}
+              {goBackPreviewLines(preview).map((line) => <p key={line} className="quiet">{line}</p>)}
               <div className="action-row">
                 <button
                   type="button"

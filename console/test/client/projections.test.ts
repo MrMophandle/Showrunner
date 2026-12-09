@@ -4,7 +4,7 @@ import {
   STALL_MS, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
   iterationLabel, positionStep, progressLabel, quietRow, readOnlyLine, resetLabel, roundLabel,
   runSituation, safeHref, showLabel, showReadFailure, stageLabel, stallState, stalled, titleFor,
-  waitingNote, engineDrift, goBackReady } from "../../src/projections.js";
+  waitingNote, engineDrift, goBackReady, goBackPreviewLines } from "../../src/projections.js";
 
 /** The client's pure helpers. Every one of them is a function of its arguments and a clock the
  *  caller passes in, which is the whole reason they live outside the components: a stall label
@@ -680,12 +680,26 @@ describe("engineDrift", () => {
 });
 
 describe("goBackReady", () => {
-  const preview = { ok: true as const, reset: ["publish-copy"], crossedGates: ["casting-gate"] };
+  const preview = { ok: true as const, reset: ["publish-copy"], crossedGates: ["casting-gate"], agents: ["publish-copy"] };
   it("is ready only with a chosen gate, a loaded ok preview and notes", () => {
     expect(goBackReady({ to: "script-gate", notes: "fix line 12", preview })).toEqual({ ok: true });
     expect(goBackReady({ to: "", notes: "fix line 12", preview })).toEqual({ ok: false, reason: "choose the gate to go back to" });
     expect(goBackReady({ to: "script-gate", notes: "   ", preview })).toEqual({ ok: false, reason: "going back needs notes — the reopened gate shows them" });
     expect(goBackReady({ to: "script-gate", notes: "n", preview: null })).toEqual({ ok: false, reason: "reading what this would redo…" });
     expect(goBackReady({ to: "script-gate", notes: "n", preview: { ok: false, error: 'gate "x" is not approved on run r1' } })).toEqual({ ok: false, reason: 'gate "x" is not approved on run r1' });
+  });
+});
+
+describe("goBackPreviewLines", () => {
+  const AGENTS = "these agent steps run again whether or not you edited anything, because agent steps are never served from cache: publish-copy, tts-script";
+  const CASTING = "the speech manifest is rebuilt from the cast index, so a guest take picked at the casting gate that differs from the index's voice is recast from the index";
+  it("names the reset agent steps, and warns when the return crosses casting-gate", () => {
+    expect(goBackPreviewLines({ ok: true, reset: ["publish-copy", "tts-script", "audio-mix"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"] }))
+      .toEqual([AGENTS, CASTING]);
+  });
+  it("says nothing extra with no agent step and no crossed casting gate, and nothing for a refusal or a load", () => {
+    expect(goBackPreviewLines({ ok: true, reset: ["audio-mix"], crossedGates: ["audio-gate"], agents: [] })).toEqual([]);
+    expect(goBackPreviewLines({ ok: false, error: "no" })).toEqual([]);
+    expect(goBackPreviewLines(null)).toEqual([]);
   });
 });

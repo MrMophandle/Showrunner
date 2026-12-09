@@ -1,8 +1,8 @@
 import path from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import {
-  deriveRunState, describePipeline, downstreamOf, episodePipeline, formatFilename, handEdits, mixFilename,
-  parseEpisodeId,
+  deriveRunState, describePipeline, episodePipeline, formatFilename, handEdits, mixFilename,
+  parseEpisodeId, planGoBack,
   slugName, type ShowConfig,
 } from "@showrunner/engine";
 import type { CastingGuest, GateArtifact, GateView } from "../shared/types.js";
@@ -251,20 +251,12 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
   // other gate asks about one artifact and has nothing to choose between.
   const casting = gate.stepId === "casting-gate" ? await castingOf(ctx, episodeId) : undefined;
 
-  // The gates the showrunner may go back to from here (spec 2026-12-09 §4.3): upstream of the open
-  // gate, meaning the open gate is in their `downstreamOf` closure (the engine's own test), and
-  // approved, meaning their last gate event in this run is an approval. Pipeline order is the
-  // description's order.
-  // A `revise: true` return does not displace its target's last answer here: the rejecting
-  // `gate_answered` that `goBack` writes right after it does (spec 2026-12-09 §3.2 step 3).
-  const lastGateEvent = new Map<string, (typeof events)[number]>();
-  for (const e of events) {
-    if (e.stepId !== undefined && (e.kind === "gate_opened" || e.kind === "gate_answered" || e.kind === "gate_returned")) lastGateEvent.set(e.stepId, e);
-    if (e.kind === "gate_returned" && typeof e.payload["to"] === "string" && e.payload["revise"] !== true) lastGateEvent.set(e.payload["to"], e);
-  }
+  // The gates the showrunner may go back to from here (spec 2026-12-09 §4.3): every gate for which
+  // the engine's `planGoBack` answers ok with the open gate as `from`. That one call is the whole
+  // test, upstream of the open gate and last gate event an approval, so the page and the engine
+  // cannot disagree about what may be returned to. Pipeline order is the description's order.
   const returnable = description.steps
-    .filter((s) => s.kind === "gate" && s.id !== gate.stepId && downstreamOf(pipeline, [s.id]).includes(gate.stepId))
-    .filter((s) => { const last = lastGateEvent.get(s.id); return last?.kind === "gate_answered" && last.payload["approved"] === true; })
+    .filter((s) => s.kind === "gate" && s.id !== gate.stepId && planGoBack(pipeline, events, gate.stepId, s.id).ok)
     .map((s) => ({ stepId: s.id, purpose: s.purpose ?? "" }));
 
   // The markdown artifacts edited since the step that wrote them (§5.3), by the engine's own test.

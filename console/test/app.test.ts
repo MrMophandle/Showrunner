@@ -678,7 +678,7 @@ describe("the actions", () => {
     ]);
     const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=script-gate");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, reset: ["publish-copy", "write-commit", "tts-script", "audio-mix"], crossedGates: ["casting-gate"] });
+    expect(await res.json()).toEqual({ ok: true, reset: ["publish-copy", "write-commit", "tts-script", "audio-mix"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"] });
     const bad = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=image-gate");
     expect(bad.status).toBe(200);
     expect(await bad.json()).toEqual({ ok: false, error: 'gate "image-gate" is not upstream of gate "audio-gate"' });
