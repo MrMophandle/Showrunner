@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { run, answerGate, withdrawApproval, goBack, planGoBack } from "../src/runner.js";
 import { deriveRunState } from "../src/state.js";
-import { EventLog } from "../src/events.js";
+import { EventLog, type Event } from "../src/events.js";
 import type { Executors, Pipeline, GateStep, GuardStep, AgentStep, RunContext } from "../src/steps.js";
 
 async function setup() {
@@ -376,14 +376,8 @@ describe("goBack", () => {
   /** make → g → after → g2 → last → g3. `g` has a fix agent and re-runs `make` on rejection, so a
    *  revise return exercises the whole rejection path; `g2` is the crossed gate; `g3` is where the
    *  showrunner stands when they go back. */
-  async function goBackSetup() {
-    const root = await mkdtemp(path.join(tmpdir(), "show-"));
-    const calls: string[] = [];
-    const executors: Executors = {
-      script: async (step) => { calls.push(step.id); return { ok: true }; },
-      agent: async (step, ctx) => { calls.push(`${step.id}:${String(ctx.results["g:rejection"] ?? "")}`); return { ok: true, text: "fixed", toolCalls: 1 }; },
-    };
-    const pipeline: Pipeline = { name: "p", steps: [
+  function goBackPipeline(): Pipeline {
+    return { name: "p", steps: [
       { kind: "script", id: "make", argv: () => ["true"] },
       { kind: "gate", purpose: "Approve the work, or reject it with notes.", id: "g", dependsOn: ["make"], message: () => "ok?", rerunOnReject: ["make"], onReject: { kind: "agent", id: "fix", promptFile: "f.md", model: "m", allowedTools: [], context: "fresh" } },
       { kind: "script", id: "after", dependsOn: ["g"], argv: () => ["true"] },
@@ -391,6 +385,16 @@ describe("goBack", () => {
       { kind: "script", id: "last", dependsOn: ["g2"], argv: () => ["true"] },
       { kind: "gate", purpose: "Approve the work, or reject it with notes.", id: "g3", dependsOn: ["last"], message: () => "ok3?", maxAttempts: 5 },
     ] };
+  }
+
+  async function goBackSetup() {
+    const root = await mkdtemp(path.join(tmpdir(), "show-"));
+    const calls: string[] = [];
+    const executors: Executors = {
+      script: async (step) => { calls.push(step.id); return { ok: true }; },
+      agent: async (step, ctx) => { calls.push(`${step.id}:${String(ctx.results["g:rejection"] ?? "")}`); return { ok: true, text: "fixed", toolCalls: 1 }; },
+    };
+    const pipeline = goBackPipeline();
     const log = new EventLog(EventLog.logPath(root, "s02e01", "r1"));
     const ctx = { runId: "r1", episodeId: "s02e01", showRoot: root };
     // Run to g3 open, approving g and g2 on the way.
@@ -449,7 +453,7 @@ describe("goBack", () => {
     expect(state.results["g:returned"]).toBeUndefined();
   });
 
-  it("refuses: a closed or different gate, a stale attempt, a non-gate target, a target not upstream, a target never approved, empty notes, and a wrong run id", async () => {
+  it("refuses: a wrong run id, a closed or different gate, a stale attempt, a non-gate target, a target not upstream, empty notes, and an empty log", async () => {
     const { pipeline, log, ctx, executors } = await goBackSetup();
     const ok = { notes: "n", by: "t", revise: false };
     await expect(goBack(pipeline, log, "r2", "g3", "g", ok)).rejects.toThrow(/run id mismatch/);
@@ -461,22 +465,22 @@ describe("goBack", () => {
     // Nothing was written by any refusal.
     expect((await log.read()).some((e) => e.kind === "gate_returned" || e.kind === "step_reset")).toBe(false);
 
-    // A target that was rejected and never approved is refused as not approved: open a fresh run
-    // where g is rejected and the showrunner stands at g again after the fix.
+    // A fresh run where g was rejected and reopened after its fix: the showrunner stands at g, and
+    // from g there is no earlier gate, so naming g itself is refused as not upstream. The "not
+    // approved" refusal is covered by the pure planGoBack test below, because no run reaches it.
     const root2 = await mkdtemp(path.join(tmpdir(), "show-"));
     const log2 = new EventLog(EventLog.logPath(root2, "s02e01", "r1"));
     const ctx2 = { ...ctx, showRoot: root2 };
     await run({ pipeline, ctx: ctx2, log: log2, executors });
     await answerGate(log2, "r1", "g", { approved: false, notes: "no", by: "t" });
     expect(await run({ pipeline, ctx: ctx2, log: log2, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
-    // From g there is no earlier gate; name g itself as the target to reach the "not upstream"
-    // refusal first, then a pipeline where an earlier gate exists but was never approved:
+    // An empty log is refused before anything is read from it.
     await expect(goBack(pipeline, log2, "r1", "g", "g", ok)).rejects.toThrow(/not upstream/);
     const empty = new EventLog(EventLog.logPath(root2, "s02e01", "r9"));
     await expect(goBack(pipeline, empty, "r9", "g3", "g", ok)).rejects.toThrow(/no run in the log/);
   });
 
-  it("refuses a target approved and then withdrawn, because its last answer is a rejection", async () => {
+  it("after a withdrawal reopens g2, allows the approved upstream gate g and refuses the downstream gate g3 as not upstream", async () => {
     const { pipeline, log, ctx, executors } = await goBackSetup();
     // Approve g3 so the run completes, withdraw g2 so g2's last answer is a rejection, and run to g2 open.
     await answerGate(log, "r1", "g3", { approved: true, by: "t" });
@@ -486,6 +490,29 @@ describe("goBack", () => {
     // From g2, g is approved and upstream: allowed. g3 is downstream: refused as not upstream.
     expect(planGoBack(pipeline, await log.read(), "g2", "g")).toMatchObject({ ok: true, reset: ["after"], crossedGates: [] });
     expect(planGoBack(pipeline, await log.read(), "g2", "g3")).toEqual({ ok: false, error: 'gate "g3" is not upstream of gate "g2"' });
+  });
+
+  it("planGoBack refuses a target whose last answer is a rejection, and one already reopened by a return", () => {
+    // The "not approved" refusal (spec 2026-12-09 §3.2 item 7) is defensive: a target whose last
+    // gate event is a rejection or a return is itself open or running, so no gate downstream of it
+    // can be open through run(). planGoBack is pure, so this test hands it constructed events.
+    const pipeline = goBackPipeline();
+    const ev = (kind: Event["kind"], stepId: string | undefined, payload: Record<string, unknown> = {}): Event =>
+      ({ ts: "2026-12-09T00:00:00.000Z", runId: "r1", ...(stepId ? { stepId } : {}), kind, payload });
+    const base = [ev("run_started", undefined), ev("step_completed", "make", { result: "ok" })];
+    // The last answer on g is a rejection while g3 is (artificially) open.
+    const rejected = [...base,
+      ev("gate_opened", "g", { attempt: 1, message: "ok?" }), ev("gate_answered", "g", { approved: false, notes: "no", attempt: 1 }),
+      ev("gate_opened", "g3", { attempt: 1, message: "ok3?" })];
+    expect(planGoBack(pipeline, rejected, "g3", "g")).toEqual({ ok: false, error: 'gate "g" is not approved on run r1' });
+    // g was approved, then an as-is return to g was taken, and g3 is (artificially) open again: a
+    // second return to g is refused the same way.
+    const returned = [...base,
+      ev("gate_opened", "g", { attempt: 1, message: "ok?" }), ev("gate_answered", "g", { approved: true, attempt: 1 }),
+      ev("gate_opened", "g3", { attempt: 1, message: "ok3?" }),
+      ev("gate_returned", "g3", { to: "g", notes: "n", by: "t", revise: false, attempt: 1 }),
+      ev("gate_opened", "g3", { attempt: 2, message: "ok3?" })];
+    expect(planGoBack(pipeline, returned, "g3", "g")).toEqual({ ok: false, error: 'gate "g" is not approved on run r1' });
   });
 
   it("planGoBack agrees with goBack and writes nothing", async () => {
