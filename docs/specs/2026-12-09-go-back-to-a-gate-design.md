@@ -63,7 +63,7 @@ What it writes, in this order, after the refusals pass:
 
 A finished run is not a valid starting point (there is no open gate on a finished run; refusal 3 covers it), so `goBack` never writes `run_resumed`.
 
-The returned `reset` is the list from step 1 in pipeline order; `crossedGates` is every gate in `downstreamOf(pipeline, [to])` other than `to` and `from` whose derived status is `completed`, in pipeline order. The same two lists are what §3.3 computes without writing.
+The returned `reset` is the list from step 1 in pipeline order; `crossedGates` is every gate strictly between the two — in `downstreamOf(pipeline, [to])`, not in `downstreamOf(pipeline, [from])`, and not `to` — whose derived status is `completed`, in pipeline order. A gate downstream of `from` also keeps its approval, but it is not crossed on the way back and is not listed. The same two lists are what §3.3 computes without writing.
 
 ### 3.3 `planGoBack`, the preview
 
