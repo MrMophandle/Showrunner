@@ -141,7 +141,6 @@ describe("RunStore", () => {
     store.close();
   });
 
-
   it("a gate_returned leaves the gate it closes and an as-is target pending, and the crossed gate completed", async () => {
     const { root, store } = await appWith(await makeShow());
     await seedRun(root, "s02e01", "r1", [
@@ -160,6 +159,7 @@ describe("RunStore", () => {
     expect(status("casting-gate")).toBe("completed");
     store.close();
   });
+
   it("reports no pipeline change when the run recorded the hash the code builds today", async () => {
     const { root, store } = await appWith(await makeShow());
     const hash = pipelineHash(episodePipeline({

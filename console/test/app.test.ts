@@ -719,12 +719,14 @@ describe("the actions", () => {
       { stepId: "outline-gate", kind: "gate_opened", payload: { attempt: 1, message: "approve" } },
     ]);
     const good = { from: "outline-gate", to: "outline-gate", notes: "n", revise: false, expectedAttempt: 1 };
+    const { expectedAttempt: _omitted, ...withoutAttempt } = good;
     for (const [bad, message] of [
       [{ ...good, from: "" }, "from must be a non-empty string"],
       [{ ...good, to: 3 }, "to must be a non-empty string"],
       [{ ...good, notes: 1 }, "notes must be a string"],
       [{ ...good, revise: "yes" }, "revise must be true or false"],
       [{ ...good, expectedAttempt: 1.5 }, "expectedAttempt must be an integer"],
+      [withoutAttempt, "expectedAttempt must be an integer"],
     ] as const) {
       const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(bad));
       expect(res.status).toBe(400);
@@ -733,6 +735,10 @@ describe("the actions", () => {
     const refused = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(good));
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: 'gate "outline-gate" is not upstream of gate "outline-gate"' });
+    // A refusal writes nothing: the engine checks every refusal before its first append.
+    const afterRefusal = await logEvents(root, "r1");
+    expect(afterRefusal.filter((e) => e.kind === "gate_returned")).toHaveLength(0);
+    expect(afterRefusal.filter((e) => e.kind === "step_reset")).toHaveLength(0);
     await writeLock(root, "s02e01", "r1", process.pid);
     const held = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back", json(good));
     expect(held.status).toBe(409);

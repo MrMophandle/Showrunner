@@ -829,7 +829,7 @@ export function createApp(
     if (typeof stepId !== "string" || stepId === "") return c.json({ error: "stepId must be a non-empty string" }, 400);
     if (typeof approved !== "boolean") return c.json({ error: "approved must be true or false" }, 400);
     if (typeof notes !== "string") return c.json({ error: "notes must be a string" }, 400);
-    if (expectedAttempt !== undefined && !Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
+    if (!Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
     // The picks are checked for shape and for gate here, before the lock is read, because neither
     // question needs the lock. The run's **open** gate is consulted and not just the body's
     // `stepId`: a body naming `casting-gate` while the run is parked at another gate would have
@@ -1039,13 +1039,13 @@ export function createApp(
     if (typeof to !== "string" || to === "") return c.json({ error: "to must be a non-empty string" }, 400);
     if (typeof notes !== "string") return c.json({ error: "notes must be a string" }, 400);
     if (typeof revise !== "boolean") return c.json({ error: "revise must be true or false" }, 400);
-    if (expectedAttempt !== undefined && !Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
+    if (!Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
     const held = await readLock(ctx, id, run);
     if (held?.alive === true) return c.json({ error: `run ${run} is held by pid ${held.pid}` }, 409);
     let result: { reset: string[]; crossedGates: string[] };
     try {
       result = await goBack(pipelineFor(ctx, id), logOf(ctx, id, run), run, from, to, {
-        notes, by: ctx.operator, revise, ...(expectedAttempt !== undefined ? { expectedAttempt: expectedAttempt as number } : {}),
+        notes, by: ctx.operator, revise, expectedAttempt: expectedAttempt as number,
       });
     } catch (err) {
       return c.json({ error: (err as Error).message }, 409);
