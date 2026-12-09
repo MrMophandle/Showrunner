@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { CastingGuest, GateArtifact, GateView } from "../../shared/types.js";
 import { ApiError, editHref, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey, useTextApi, type DirEntry } from "../api.js";
-import { composeNotesWithFlags, gateSummaryLine, readOnlyLine } from "../projections.js";
+import { composeNotesWithFlags, gateSummaryLine, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
 import { AudioSeek } from "../components/AudioSeek.js";
 import { AutoTextarea } from "../components/AutoTextarea.js";
 import { ContactSheet } from "../components/ContactSheet.js";
@@ -341,7 +341,7 @@ export function Gate() {
   // picks. Written only by a report from the manifest, never by a click, so `picks` differing from
   // it is exactly "the operator has chosen something".
   const preselected = useRef<Record<string, string>>({});
-  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [busy, setBusy] = useState<"approve" | "reject" | "go-back" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
   // Whether the answer the gate-moved banner is about carried picks, so the banner can say what
@@ -358,6 +358,24 @@ export function Gate() {
   const redirect = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => { if (redirect.current !== null) clearTimeout(redirect.current); }, []);
+
+  // The go-back control's three inputs (spec 2026-12-09 §5.1). `preview` is the server's answer
+  // for the chosen gate, null while loading; it is refetched whenever the choice changes and
+  // cleared when the choice is cleared, so the sentence under the select never describes a gate
+  // other than the one in the select.
+  const [goBackTo, setGoBackTo] = useState("");
+  const [revise, setRevise] = useState(false);
+  const [preview, setPreview] = useState<GoBackPreview>(null);
+  useEffect(() => {
+    if (goBackTo === "") { setPreview(null); return; }
+    let live = true;
+    setPreview(null);
+    fetch(`${base}/go-back?to=${encodeURIComponent(goBackTo)}`)
+      .then(async (res) => res.json() as Promise<GoBackPreview>)
+      .then((p) => { if (live) setPreview(p); })
+      .catch((err: unknown) => { if (live) setPreview({ ok: false, error: err instanceof Error ? err.message : String(err) }); });
+    return () => { live = false; };
+  }, [base, goBackTo]);
 
   // A notice, never a refetch, for the run's log: see the file header. A `file` message is the one
   // exception, and it is not an exception to the ruling — it says a file this gate is about was
@@ -456,6 +474,39 @@ export function Gate() {
     }
   }
 
+  async function goBack(): Promise<void> {
+    const view = gate.data;
+    if (view === null || goBackTo === "") return;
+    setBusy("go-back");
+    setError(null);
+    setMoved(null);
+    // A go-back carries no picks, so a picks sentence left over from an earlier refused approval
+    // would describe an answer this click did not send.
+    setMovedPicks(false);
+    try {
+      await post(`${base}/go-back`, { from: view.stepId, to: goBackTo, notes, revise, expectedAttempt: view.attempt });
+      navigate(runHref);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 409 && message.includes("is open at attempt")) {
+        // The same mistake the answer path recognises (spec 2026-12-09 §5.2): the go-back was
+        // written against an attempt that has since been superseded.
+        const which = /is open at attempt (\d+)/.exec(message)?.[1];
+        setMoved(`the gate moved to attempt ${which ?? "a later one"} — read it again`);
+        setChanged(false);
+        gate.refetch();
+      } else if (status === 409 && message.includes("is not open")) {
+        setGone(`${message} — taking you to the run`);
+        redirect.current = setTimeout(() => { navigate(runHref); }, REDIRECT_MS);
+      } else {
+        setError(message);
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
   if (gate.data === null) {
     return (
       <div className="gate">
@@ -533,6 +584,11 @@ export function Gate() {
             <div className="artifact-head">
               <span className="artifact-kind">{artifact.kind}</span>
               <span className="artifact-label mono">{artifact.label}</span>
+              {view.handEdits.some((h) => h.path === artifact.path) && (
+                <span className="action-reason hand-edited">
+                  edited after {view.handEdits.find((h) => h.path === artifact.path)!.recordedBy} wrote it — the review panel did not see this version
+                </span>
+              )}
               {artifact.listUrl === undefined && (
                 <a className="btn btn-small" href={artifact.url} download>download</a>
               )}
@@ -542,8 +598,8 @@ export function Gate() {
                   a button that is refused.
 
                   The link asks first when the notes box has words in it. Opening the editor is an
-                  in-app navigation that unmounts this page, and a rejection's notes exist nowhere
-                  but that box until the answer is posted — so the operator who types three
+                  in-app navigation that unmounts this page, and the notes for a rejection or a
+                  go-back exist nowhere but that box until the answer is posted — so the operator who types three
                   paragraphs and then clicks edit to look at the line they are describing would
                   lose all of it with nothing to fire on. */}
               {artifact.kind === "markdown" && canAct && (
@@ -551,7 +607,7 @@ export function Gate() {
                   className="btn btn-small"
                   to={editHref(showKey, episodeId, runId, artifact.path)}
                   onClick={(e) => {
-                    if (notes.trim() !== "" && !window.confirm("You have typed rejection notes. Leave them behind and open the editor?")) e.preventDefault();
+                    if (notes.trim() !== "" && !window.confirm("You have typed notes. Leave them behind and open the editor?")) e.preventDefault();
                   }}
                 >edit</Link>
               )}
@@ -614,7 +670,7 @@ export function Gate() {
           id="gate-notes"
           value={notes}
           onChange={setNotes}
-          placeholder="what is wrong, in the words the fix agent should act on. Required to reject; optional to approve."
+          placeholder="what is wrong, in the words the fix agent should act on. Required to reject or go back; optional to approve."
           rows={4}
         />
         {/* What Approve is about to do, in words, immediately above the button that does it: the
@@ -656,6 +712,46 @@ export function Gate() {
               </>
           )}
         </div>
+        {canAct && view.returnable.length > 0 && (() => {
+          const ready = goBackReady({ to: goBackTo, notes, preview });
+          return (
+            <div className="go-back">
+              <h3>go back</h3>
+              <p className="quiet">
+                Close this gate without answering it and reopen an earlier one. The steps between run again; the gates between keep their approvals.
+              </p>
+              <label htmlFor="go-back-to">to</label>
+              <select id="go-back-to" value={goBackTo} disabled={busy !== null || gone !== null} onChange={(e) => { setGoBackTo(e.target.value); }}>
+                <option value="">choose a gate…</option>
+                {view.returnable.map((g) => <option key={g.stepId} value={g.stepId}>{g.stepId} — {g.purpose}</option>)}
+              </select>
+              <label className="go-back-revise">
+                <input type="checkbox" checked={revise} disabled={busy !== null} onChange={(e) => { setRevise(e.target.checked); }} />
+                {" "}revise with the writer and the review panel first
+              </label>
+              <p className="quiet">
+                Unchecked, the gate reopens as it is and you edit in place. Checked, your notes go to that gate's fix agent and its re-run set before it reopens.
+              </p>
+              {preview !== null && preview.ok && (
+                <p className="quiet go-back-preview">
+                  these run again: {preview.reset.length === 0 ? "nothing — none of them has run" : preview.reset.join(", ")}
+                  {preview.crossedGates.length > 0 && <>. these gates keep their approvals and are not re-asked: {preview.crossedGates.join(", ")}</>}
+                </p>
+              )}
+              <div className="action-row">
+                <button
+                  type="button"
+                  className="btn btn-big"
+                  disabled={busy !== null || gone !== null || !ready.ok}
+                  onClick={() => { void goBack(); }}
+                >
+                  {busy === "go-back" ? "going back…" : `go back to ${goBackTo === "" ? "…" : goBackTo}`}
+                </button>
+                {!ready.ok && <span className="action-reason">{ready.reason}</span>}
+              </div>
+            </div>
+          );
+        })()}
         {error !== null && <p className="error-line">{error}</p>}
       </section>
 

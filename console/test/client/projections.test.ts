@@ -4,7 +4,7 @@ import {
   STALL_MS, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
   iterationLabel, positionStep, progressLabel, quietRow, readOnlyLine, resetLabel, roundLabel,
   runSituation, safeHref, showLabel, showReadFailure, stageLabel, stallState, stalled, titleFor,
-  waitingNote, engineDrift } from "../../src/projections.js";
+  waitingNote, engineDrift, goBackReady } from "../../src/projections.js";
 
 /** The client's pure helpers. Every one of them is a function of its arguments and a clock the
  *  caller passes in, which is the whole reason they live outside the components: a stall label
@@ -676,5 +676,16 @@ describe("engineDrift", () => {
     expect(engineDrift("0.0.397+280b3a3", "0.0.397+280b3a3")).toBeNull();
     expect(engineDrift(undefined, "0.0.397+280b3a3")).toBeNull();
     expect(engineDrift("0.0.1", undefined)).toBeNull();
+  });
+});
+
+describe("goBackReady", () => {
+  const preview = { ok: true as const, reset: ["publish-copy"], crossedGates: ["casting-gate"] };
+  it("is ready only with a chosen gate, a loaded ok preview and notes", () => {
+    expect(goBackReady({ to: "script-gate", notes: "fix line 12", preview })).toEqual({ ok: true });
+    expect(goBackReady({ to: "", notes: "fix line 12", preview })).toEqual({ ok: false, reason: "choose the gate to go back to" });
+    expect(goBackReady({ to: "script-gate", notes: "   ", preview })).toEqual({ ok: false, reason: "going back needs notes — the reopened gate shows them" });
+    expect(goBackReady({ to: "script-gate", notes: "n", preview: null })).toEqual({ ok: false, reason: "reading what this would redo…" });
+    expect(goBackReady({ to: "script-gate", notes: "n", preview: { ok: false, error: 'gate "x" is not approved on run r1' } })).toEqual({ ok: false, reason: 'gate "x" is not approved on run r1' });
   });
 });

@@ -845,3 +845,20 @@ export function engineDrift(started: string | undefined, now: string | undefined
   if (started === undefined || now === undefined || started === now) return null;
   return `engine now ${now}`;
 }
+
+/** The preview the Gate page fetches before a "go back" is clicked (spec 2026-12-09 §5.1): the
+ *  server's `GET …/go-back?to=` answer, or null while it is still loading. */
+export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[] } | { ok: false; error: string } | null;
+
+/** Whether the go-back button may be pressed, and if not, the one sentence that says why — printed
+ *  under the button in the place the reject button prints its own reason. A function and not an
+ *  expression inside the component so that the three conditions are tested here: a gate chosen, the
+ *  preview loaded and ok, and notes typed. The engine refuses a return without notes, so the page
+ *  does not offer one. */
+export function goBackReady(input: { to: string; notes: string; preview: GoBackPreview }): { ok: true } | { ok: false; reason: string } {
+  if (input.to === "") return { ok: false, reason: "choose the gate to go back to" };
+  if (input.notes.trim() === "") return { ok: false, reason: "going back needs notes — the reopened gate shows them" };
+  if (input.preview === null) return { ok: false, reason: "reading what this would redo…" };
+  if (!input.preview.ok) return { ok: false, reason: input.preview.error };
+  return { ok: true };
+}
