@@ -829,7 +829,7 @@ export function createApp(
     if (typeof stepId !== "string" || stepId === "") return c.json({ error: "stepId must be a non-empty string" }, 400);
     if (typeof approved !== "boolean") return c.json({ error: "approved must be true or false" }, 400);
     if (typeof notes !== "string") return c.json({ error: "notes must be a string" }, 400);
-    if (!Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
+    if (expectedAttempt !== undefined && !Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
     // The picks are checked for shape and for gate here, before the lock is read, because neither
     // question needs the lock. The run's **open** gate is consulted and not just the body's
     // `stepId`: a body naming `casting-gate` while the run is parked at another gate would have
