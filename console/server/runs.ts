@@ -296,6 +296,18 @@ function projectSteps(descriptions: StepDescription[], events: Event[]): StepRow
         // its fix agent and reopens it at the next attempt.
         else { row.status = "running"; delete row.endedAt; }
         break;
+      case "gate_returned":
+        // The showrunner left this gate by "go back" (spec 2026-12-09 §3.4): it is pending again,
+        // not answered, and reopens once the work upstream of it is redone. The target's row is
+        // handled by the events that reopen it — its own `gate_returned` reaches it through this
+        // same loop only when `revise` is false, which is the case below.
+        row.status = "pending";
+        delete row.endedAt; delete row.error; delete row.result;
+        if (e.payload["revise"] !== true && typeof e.payload["to"] === "string") {
+          const target = rows.get(e.payload["to"]);
+          if (target !== undefined) { target.status = "pending"; delete target.endedAt; delete target.result; }
+        }
+        break;
       default:
         break;
     }

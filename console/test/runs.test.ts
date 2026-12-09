@@ -141,6 +141,25 @@ describe("RunStore", () => {
     store.close();
   });
 
+  it("a gate_returned leaves the gate it closes and an as-is target pending, and the crossed gate completed", async () => {
+    const { root, store } = await appWith(await makeShow());
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "script-gate", kind: "gate_opened", payload: { attempt: 1, message: "approve the script" } },
+      { stepId: "script-gate", kind: "gate_answered", payload: { approved: true, attempt: 1, by: "console:test" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 1, message: "pick the takes" } },
+      { stepId: "casting-gate", kind: "gate_answered", payload: { approved: true, attempt: 1, by: "console:test" } },
+      { stepId: "audio-gate", kind: "gate_opened", payload: { attempt: 1, message: "listen" } },
+      { stepId: "audio-gate", kind: "gate_returned", payload: { to: "script-gate", notes: "scene two reads wrong aloud", by: "console:test", revise: false, attempt: 1 } },
+    ]);
+    const v = await store.view("s02e01", "r1");
+    const status = (id: string) => v.steps.find((s) => s.id === id)?.status;
+    expect(status("audio-gate")).toBe("pending");
+    expect(status("script-gate")).toBe("pending");
+    expect(status("casting-gate")).toBe("completed");
+    store.close();
+  });
+
   it("reports no pipeline change when the run recorded the hash the code builds today", async () => {
     const { root, store } = await appWith(await makeShow());
     const hash = pipelineHash(episodePipeline({

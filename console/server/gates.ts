@@ -1,7 +1,8 @@
 import path from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import {
-  deriveRunState, describePipeline, episodePipeline, formatFilename, mixFilename, parseEpisodeId,
+  deriveRunState, describePipeline, episodePipeline, formatFilename, handEdits, mixFilename,
+  parseEpisodeId, planGoBack,
   slugName, type ShowConfig,
 } from "@showrunner/engine";
 import type { CastingGuest, GateArtifact, GateView } from "../shared/types.js";
@@ -219,7 +220,8 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
   // consulted for two things — the gate's attempt cap, which the operator needs to know how many
   // rejections are left before the gate gives up, and which steps are schema-bearing agent steps,
   // which is what makes a result a verdict.
-  const description = describePipeline(episodePipeline({ show: ctx.show, episodeId, engineRoot: ctx.engineRoot }));
+  const pipeline = episodePipeline({ show: ctx.show, episodeId, engineRoot: ctx.engineRoot });
+  const description = describePipeline(pipeline);
   const described = description.steps.find((s) => s.id === gate.stepId);
   const maxAttempts = described?.maxAttempts;
   // The gate's standing purpose, from the pipeline and never from the log: `gate.message` is the
@@ -249,6 +251,22 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
   // other gate asks about one artifact and has nothing to choose between.
   const casting = gate.stepId === "casting-gate" ? await castingOf(ctx, episodeId) : undefined;
 
+  // The gates the showrunner may go back to from here (spec 2026-12-09 §4.3): every gate for which
+  // the engine's `planGoBack` answers ok with the open gate as `from`. That one call is the whole
+  // test, upstream of the open gate and last gate event an approval, so the page and the engine
+  // cannot disagree about what may be returned to. Pipeline order is the description's order.
+  const returnable = description.steps
+    .filter((s) => s.kind === "gate" && s.id !== gate.stepId && planGoBack(pipeline, events, gate.stepId, s.id).ok)
+    .map((s) => ({ stepId: s.id, purpose: s.purpose ?? "" }));
+
+  // The markdown artifacts edited since the step that wrote them (§5.3), by the engine's own test.
+  const artifacts = await gateArtifacts(ctx, episodeId, gate.stepId);
+  const edited = await handEdits(
+    { runId, episodeId, showRoot: ctx.showRoot, results: {}, events },
+    artifacts.filter((a) => a.kind === "markdown").map((a) => a.path),
+  );
+  const handEdited = edited.map((h) => ({ path: h.file, recordedBy: h.recordedBy }));
+
   return {
     episodeId,
     runId,
@@ -257,9 +275,11 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
     openedAt: gate.openedAt,
     purpose,
     message: gate.message,
-    artifacts: await gateArtifacts(ctx, episodeId, gate.stepId),
+    artifacts,
     verdicts,
     rejections,
+    returnable,
+    handEdits: handEdited,
     ...(maxAttempts !== undefined ? { maxAttempts } : {}),
     ...(round !== undefined ? { round } : {}),
     ...(casting !== undefined ? { casting } : {}),

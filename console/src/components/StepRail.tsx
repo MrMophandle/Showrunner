@@ -14,7 +14,8 @@ import { ProgressBar } from "./ProgressBar.js";
  *  way the status alone does not say. A loop iteration that called no tool **did nothing** — the
  *  shape of a draft loop about to exhaust its cap while reporting progress. An iteration that
  *  errored **failed**. And a `step_reset` says a step's finished work was thrown away, by a gate's
- *  rejection (`by` is the gate), by a withdrawal (`withdraw:<gate>`) or by an operator's re-run. */
+ *  rejection (`by` is the gate), by a withdrawal (`withdraw:<gate>`), by a go-back from the open
+ *  gate (`goback:<gate>`) or by an operator's re-run. */
 
 /** A step's result as one line. The result is whatever the step returned — a verdict object, a
  *  guard's message, a script's stdout summary — so this reads the shapes the pipeline actually

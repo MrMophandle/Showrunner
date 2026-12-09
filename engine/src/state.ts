@@ -137,8 +137,9 @@ export function deriveRunState(events: Event[]): RunState {
         break;
       case "gate_opened":
         if (id) {
-          // A malformed attempt must not poison the cap comparison with NaN, which would make
-          // `attempts >= maxAttempts` false forever and let the gate reopen without limit.
+          // A malformed attempt must not poison the attempt number with NaN: `runGateStep` opens
+          // the next attempt as this number plus one, and `answerGate` compares a tab's
+          // `expectedAttempt` against it, so NaN would make every answer a stale one.
           const raw = Number(e.payload["attempt"] ?? 1);
           const attempt = Number.isFinite(raw) ? raw : 1;
           s.steps[id] = "waiting";
@@ -149,6 +150,8 @@ export function deriveRunState(events: Event[]): RunState {
         break;
       case "gate_answered":
         if (id) {
+          // An answer of any kind settles a return that reopened this gate (§3.4).
+          delete s.results[`${id}:returned`];
           if (s.openGate?.stepId === id) delete s.openGate;
           if (e.payload["approved"] === true) {
             s.steps[id] = "completed";
@@ -165,6 +168,32 @@ export function deriveRunState(events: Event[]): RunState {
             // `position` to decide that, so the gate is re-executed: it runs the fix agent
             // and reopens at the next attempt.
             s.steps[id] = "running";
+          }
+        }
+        break;
+      case "gate_returned":
+        // The showrunner's "go back" (spec 2026-12-09 §3.4): this gate is the one they left. It
+        // closes unanswered and returns to pending, so the pass reaches it again once the work
+        // upstream of it is redone and opens it on its ordinary message. Its attempt count is left
+        // alone on purpose: the reopen carries the next number, which is what keeps a tab left
+        // open on the old attempt from approving the new one (`answerGate`'s expectedAttempt).
+        //
+        // The target is reopened in one of two ways. Without `revise` its approval leaves the
+        // projection here, so the pass reaches it as a pending step and `runGateStep` opens it
+        // (the `gate_returned` it finds in the scan is what stops it completing on the old
+        // approval). With `revise` the `gate_answered` written right after this event does that
+        // work the way every rejection does, and this case leaves the target's status alone.
+        // Either way the return is recorded under `<to>:returned` for the reopened gate's message,
+        // and the next `gate_answered` on the target clears it.
+        if (id) {
+          if (s.openGate?.stepId === id) delete s.openGate;
+          delete s.steps[id];
+          delete s.results[id];
+          if (s.position?.stepId === id) delete s.position;
+          const to = typeof e.payload["to"] === "string" ? e.payload["to"] : undefined;
+          if (to !== undefined) {
+            if (e.payload["revise"] !== true) { delete s.steps[to]; delete s.results[to]; }
+            s.results[`${to}:returned`] = { from: id, notes: String(e.payload["notes"] ?? ""), by: String(e.payload["by"] ?? "") };
           }
         }
         break;

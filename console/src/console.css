@@ -448,6 +448,7 @@ select { min-height: var(--tap); }
 .feed-kind-step_failed { color: var(--danger); }
 .feed-kind-gate_opened { color: var(--needs); }
 .feed-kind-gate_answered { color: var(--needs); }
+.feed-kind-gate_returned { color: var(--needs); }
 .feed-kind-run_finished { color: var(--approved); }
 /* A panel round is a reset burst — it writes `step_reset` for the round's ten steps on the next
    line — so it carries the colour the feed already gives work going round again. */
@@ -532,6 +533,13 @@ select { min-height: var(--tap); }
 @media (max-width: 60rem) { .editor-split { grid-template-columns: 1fr; } .editor { height: auto; } }
 
 .gate-answer label { display: block; color: var(--text-dim); font-size: 0.88rem; margin-bottom: 0.2rem; }
+.go-back { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.go-back h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+.go-back select { max-width: 100%; }
+/* Scoped under .go-back so that it outranks `.gate-answer label` above, which would otherwise set
+   the checkbox's label to the dim small caption style the "to" label uses. */
+.go-back .go-back-revise { display: block; margin: 0.6rem 0 0.1rem; color: var(--text); font-size: 0.95rem; }
+.hand-edited { margin-left: 0.5rem; }
 .auto-textarea { min-height: 5rem; resize: vertical; }
 
 /* ── verdicts ─────────────────────────────────────────────────────────────────────────────── */

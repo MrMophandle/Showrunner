@@ -98,6 +98,8 @@ function gateView(over: Partial<GateView> = {}): GateView {
     artifacts: [{ kind: "markdown", label: "script.md", path: SCRIPT_PATH, url: SCRIPT_URL }],
     verdicts: {},
     rejections: [],
+    returnable: [],
+    handEdits: [],
     ...over,
   };
 }
@@ -179,10 +181,17 @@ const disk = { script: SCRIPT_LINE };
  *  The POST is matched on the method and not on a different url: the gate's answer route is the
  *  same address as the gate's view (`server/app.ts`), so the method is the only thing that tells
  *  the read from the write. It answers `{runId, pid}`, which is what the real route answers, and
- *  the page then navigates away from the gate. */
+ *  the page then navigates away from the gate. The go-back route answers `GO_BACK_PREVIEW` to its
+ *  GET and the same `{runId, pid}` shape to its POST. */
+/** The go-back preview the GET route answers for any target: what a return to `script-gate` from
+ *  a later gate would redo on the real pipeline. */
+const GO_BACK_PREVIEW = { ok: true, reset: ["publish-copy", "tts-script"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"] };
+
 function stubFetch(view: GateView) {
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/go-back") && init?.method === "POST") return new Response(JSON.stringify({ runId: RUN_ID, pid: 4242, reset: [], crossedGates: [], agents: [] }), { status: 200 });
+    if (url.includes("/go-back?to=")) return new Response(JSON.stringify(GO_BACK_PREVIEW), { status: 200 });
     if (url.endsWith("/gate") && init?.method === "POST") return new Response(JSON.stringify({ runId: RUN_ID, pid: 4242 }), { status: 200 });
     if (url.endsWith("/gate")) return new Response(JSON.stringify(view), { status: 200 });
     if (url === SCRIPT_URL) return new Response(disk.script, { status: 200 });
@@ -482,6 +491,39 @@ describe("the Gate page's order", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("notes")).toHaveValue("scene 4 reads as two scenes — split it");
     expect(screen.getByText(SCRIPT_LINE)).toBeInTheDocument();
+  });
+});
+
+describe("going back from the gate", () => {
+  it("posts the return with the open gate, the target, revise off and the attempt the page was drawn at", async () => {
+    // The view is opened at attempt 3, so an expectedAttempt of 3 in the body can only have come
+    // from the view and not from a default.
+    const { fetchMock } = mount(gateView({
+      stepId: "audio-gate",
+      attempt: 3,
+      returnable: [{ stepId: "script-gate", purpose: "Read the script as the listener will hear it." }],
+    }));
+    await screen.findByText(SCRIPT_LINE);
+    fireEvent.change(screen.getByLabelText("to"), { target: { value: "script-gate" } });
+    await screen.findByText(/these run again: publish-copy, tts-script/);
+    expect(screen.getByText(/agent steps are never served from cache: publish-copy, tts-script/)).toBeInTheDocument();
+    expect(screen.getByText(/recast from the index/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("notes"), { target: { value: "Maeve's line in scene two reads wrong aloud" } });
+    fireEvent.click(screen.getByRole("button", { name: "go back to script-gate" }));
+    await waitFor(() => { expect(postedBody(fetchMock)).not.toBeUndefined(); });
+    expect(postedBody(fetchMock)).toEqual({
+      from: "audio-gate",
+      to: "script-gate",
+      notes: "Maeve's line in scene two reads wrong aloud",
+      revise: false,
+      expectedAttempt: 3,
+    });
+  });
+
+  it("says beside an artifact edited after its step wrote it that the review panel did not see this version", async () => {
+    mount(gateView({ handEdits: [{ path: SCRIPT_PATH, recordedBy: "draft" }] }));
+    await screen.findByText(SCRIPT_LINE);
+    expect(screen.getByText("edited after draft wrote it — the review panel did not see this version")).toBeInTheDocument();
   });
 });
 

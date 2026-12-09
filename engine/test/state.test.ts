@@ -214,3 +214,51 @@ describe("step_reset and run_resumed", () => {
     expect(s.steps["g"]).toBe("completed");
   });
 });
+
+describe("gate_returned", () => {
+  const ev = (kind: string, stepId?: string, payload: Record<string, unknown> = {}) =>
+    ({ ts: "t", runId: "r1", ...(stepId ? { stepId } : {}), kind: kind as Event["kind"], payload }) as Event;
+
+  it("closes the open gate, returns it and an as-is target to pending, leaves the attempt count, and records the return for the target", () => {
+    const s = deriveRunState([
+      ev("run_started"),
+      ev("step_completed", "make", { result: "ok" }),
+      ev("gate_opened", "g", { attempt: 1, message: "ok?" }),
+      ev("gate_answered", "g", { approved: true, attempt: 1 }),
+      ev("step_completed", "after", { result: "ok" }),
+      ev("gate_opened", "g2", { attempt: 1, message: "ok2?" }),
+      ev("gate_answered", "g2", { approved: true, attempt: 1 }),
+      ev("step_completed", "last", { result: "ok" }),
+      ev("gate_opened", "g3", { attempt: 2, message: "ok3?" }),
+      ev("step_reset", "after", { by: "goback:g3" }),
+      ev("step_reset", "last", { by: "goback:g3" }),
+      ev("gate_returned", "g3", { to: "g", notes: "scene two reads wrong aloud", by: "t", revise: false, attempt: 2 }),
+    ]);
+    expect(s.openGate).toBeUndefined();
+    expect(s.steps["g3"]).toBeUndefined();
+    expect(s.steps["g"]).toBeUndefined();
+    expect(s.results["g"]).toBeUndefined();
+    expect(s.steps["g2"]).toBe("completed");
+    expect(s.steps["after"]).toBeUndefined();
+    expect(s.gateAttempts["g3"]).toBe(2);
+    expect(s.results["g:returned"]).toEqual({ from: "g3", notes: "scene two reads wrong aloud", by: "t" });
+    expect(s.finished).toBe(false);
+  });
+
+  it("with revise, leaves the target's approval to the gate_answered that follows, and that answer clears the return record", () => {
+    const base = [
+      ev("run_started"),
+      ev("gate_opened", "g", { attempt: 1, message: "ok?" }),
+      ev("gate_answered", "g", { approved: true, attempt: 1 }),
+      ev("gate_opened", "g3", { attempt: 1, message: "ok3?" }),
+      ev("gate_returned", "g3", { to: "g", notes: "n", by: "t", revise: true, attempt: 1 }),
+    ];
+    const mid = deriveRunState(base);
+    expect(mid.steps["g"]).toBe("completed");
+    expect(mid.results["g:returned"]).toEqual({ from: "g3", notes: "n", by: "t" });
+    const after = deriveRunState([...base, ev("gate_answered", "g", { approved: false, notes: "n", withdrawn: true, returnedFrom: "g3", attempt: 1 })]);
+    expect(after.steps["g"]).toBe("running");
+    expect(after.results["g:returned"]).toBeUndefined();
+    expect(after.results["g:rejections"]).toEqual(["n"]);
+  });
+});

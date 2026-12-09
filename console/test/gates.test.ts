@@ -240,4 +240,43 @@ describe("the gate view", () => {
     expect(await gateView(ctx, store, "s02e01", "r1")).toBeUndefined();
     store.close();
   });
+
+  it("names the earlier approved gates the showrunner may go back to, in pipeline order, and none at a run's first gate", async () => {
+    const approved = (stepId: string): SeedEvent[] => ([
+      { stepId, kind: "gate_opened", payload: { attempt: 1, message: `approve ${stepId}` } },
+      { stepId, kind: "gate_answered", payload: { approved: true, attempt: 1, by: "console:test" } },
+    ]);
+    const { ctx, store } = await parkedAt("audio-gate", [...approved("outline-gate"), ...approved("script-gate"), ...approved("casting-gate")]);
+    const view = await gateView(ctx, store, "s02e01", "r1");
+    expect(view!.returnable.map((g) => g.stepId)).toEqual(["outline-gate", "script-gate", "casting-gate"]);
+    expect(view!.returnable[1]!.purpose).toMatch(/^The script is drafted/);
+    store.close();
+
+    const first = await parkedAt("outline-gate");
+    expect((await gateView(first.ctx, first.store, "s02e01", "r1"))!.returnable).toEqual([]);
+    first.store.close();
+
+    // A gate rejected and never approved is not offered.
+    const mixed = await parkedAt("casting-gate", [
+      ...approved("outline-gate"),
+      { stepId: "script-gate", kind: "gate_opened", payload: { attempt: 1, message: "approve" } },
+      { stepId: "script-gate", kind: "gate_answered", payload: { approved: false, notes: "no", attempt: 1, by: "console:test" } },
+    ]);
+    expect((await gateView(mixed.ctx, mixed.store, "s02e01", "r1"))!.returnable.map((g) => g.stepId)).toEqual(["outline-gate"]);
+    mixed.store.close();
+  });
+
+  it("names a markdown artifact edited after the step that wrote it, and nothing when the file is as recorded", async () => {
+    const { createHash } = await import("node:crypto");
+    const written = "# Script\n\nVale said nothing.\n";
+    const hash = createHash("sha256").update(written).digest("hex");
+    const { root, ctx, store } = await parkedAt("script-gate", [
+      { stepId: "revise", kind: "step_completed", payload: { result: "ok", inputHashes: {}, outputHashes: { "Episodes/s02e01/script.md": hash } } },
+    ]);
+    await writeIn(root, "Episodes/s02e01/script.md", written);
+    expect((await gateView(ctx, store, "s02e01", "r1"))!.handEdits).toEqual([]);
+    await writeIn(root, "Episodes/s02e01/script.md", written + "\nThe Warden looked away.\n");
+    expect((await gateView(ctx, store, "s02e01", "r1"))!.handEdits).toEqual([{ path: "Episodes/s02e01/script.md", recordedBy: "revise" }]);
+    store.close();
+  });
 });

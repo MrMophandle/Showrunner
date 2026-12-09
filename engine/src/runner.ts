@@ -151,6 +151,113 @@ export async function withdrawApproval(
   return ids;
 }
 
+export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[] } | { ok: false; error: string };
+
+/** The position in `events` of the last event that decides whether gate `stepId` is open, answered
+ *  or returned from, or -1 when there is none. It is the one home of that rule (spec 2026-12-09
+ *  §3.5), shared by `runGateStep`, `planGoBack` and, through `planGoBack`, the console's list of
+ *  gates the showrunner may return to. The scan counts the gate's own `gate_opened`,
+ *  `gate_answered` and `gate_returned`, plus every `gate_returned` whose `payload.to` names the gate
+ *  with `revise` not true: an as-is return reopens its target, so the target's earlier approval no
+ *  longer stands. A revise return is followed by a `gate_answered` on its target, which the scan
+ *  finds on its own. The log is append-only, so array position is the authoritative order. */
+export function lastGateEventAt(events: Event[], stepId: StepId): number {
+  let at = -1;
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    if (!e) continue;
+    const own = e.stepId === stepId && (e.kind === "gate_opened" || e.kind === "gate_answered" || e.kind === "gate_returned");
+    const target = e.kind === "gate_returned" && e.payload["to"] === stepId && e.payload["revise"] !== true;
+    if (own || target) at = i;
+  }
+  return at;
+}
+
+/** The last event that decides gate `stepId`'s standing, by the rule `lastGateEventAt` states. */
+export function lastGateEvent(events: Event[], stepId: StepId): Event | undefined {
+  const at = lastGateEventAt(events, stepId);
+  return at < 0 ? undefined : events[at];
+}
+
+/** What a "go back" from the open gate `from` to the earlier gate `to` would do, without doing it
+ *  (spec 2026-12-09 §3.3): the non-gate steps downstream of `to` that have a status, which `goBack`
+ *  resets, the approved gates strictly between the two, which keep their approvals and are walked
+ *  past, and `agents`, the reset steps that are agent steps, which rerun whether or not anything
+ *  was edited because an agent step is never served from cache. The refusals it answers are the
+ *  four that depend only on the log and the pipeline (§3.2 items 3, 5, 6, 7), in the same words
+ *  `goBack` throws them with; the console's preview route shows the answer beside the select
+ *  before the showrunner clicks. */
+export function planGoBack(pipeline: Pipeline, events: Event[], from: StepId, to: StepId): GoBackPlan {
+  const state = deriveRunState(events);
+  if (!state.openGate || state.openGate.stepId !== from) {
+    return { ok: false, error: `gate ${JSON.stringify(from)} is not open on run ${state.runId}` };
+  }
+  const byId = new Map(pipeline.steps.map((s) => [s.id, s] as const));
+  if (byId.get(to)?.kind !== "gate") return { ok: false, error: `${JSON.stringify(to)} is not a gate of this pipeline` };
+  const below = downstreamOf(pipeline, [to]);
+  if (to === from || !below.includes(from)) {
+    return { ok: false, error: `gate ${JSON.stringify(to)} is not upstream of gate ${JSON.stringify(from)}` };
+  }
+  const last = lastGateEvent(events, to);
+  if (!last || last.kind !== "gate_answered" || last.payload["approved"] !== true) {
+    return { ok: false, error: `gate ${JSON.stringify(to)} is not approved on run ${state.runId}` };
+  }
+  const reset = below.filter((id) => id !== to && byId.get(id)?.kind !== "gate" && state.steps[id] !== undefined);
+  // Crossed means strictly between the two gates: downstream of `to`, not downstream of `from`
+  // (`downstreamOf` includes `from` itself in its own closure, which excludes it here too).
+  const belowFrom = new Set(downstreamOf(pipeline, [from]));
+  const crossedGates = below.filter((id) => id !== to && !belowFrom.has(id) && byId.get(id)?.kind === "gate" && state.steps[id] === "completed");
+  const agents = reset.filter((id) => byId.get(id)?.kind === "agent");
+  return { ok: true, reset, crossedGates, agents };
+}
+
+/** The showrunner's "go back" (spec 2026-12-09 §3.2): from the open gate `from`, return to the
+ *  earlier approved gate `to`. The open gate closes unanswered; every non-gate step downstream of
+ *  `to` is reset; the gates crossed on the way keep their approvals; and `to` reopens — at once on
+ *  the current artifact when `revise` is false, or after its fix agent and re-run set act on the
+ *  notes when `revise` is true, which is the `withdrawApproval` answer with `returnedFrom` added.
+ *
+ *  Refused, in this order and each before anything is written: an empty log, a wrong run id, a
+ *  gate that is not the open one, a stale `expectedAttempt`, a target that is not a gate, a target
+ *  not upstream of `from`, a target whose last answer is not an approval, and empty notes. The
+ *  three wordings shared with `answerGate` and `withdrawApproval` are theirs verbatim. */
+export async function goBack(
+  pipeline: Pipeline, log: EventLog, runId: string, from: StepId, to: StepId,
+  answer: { notes: string; by: string; revise: boolean; expectedAttempt?: number },
+): Promise<{ reset: StepId[]; crossedGates: StepId[]; agents: StepId[] }> {
+  const events = await log.read();
+  if (events.length === 0) throw new Error(`no run in the log at ${log.path}`);
+  const state = deriveRunState(events);
+  if (state.runId !== runId) {
+    throw new Error(`run id mismatch: the log at ${log.path} is run ${JSON.stringify(state.runId)}, not ${JSON.stringify(runId)}`);
+  }
+  if (!state.openGate || state.openGate.stepId !== from) {
+    throw new Error(`gate ${JSON.stringify(from)} is not open on run ${runId}`);
+  }
+  if (answer.expectedAttempt !== undefined && answer.expectedAttempt !== state.openGate.attempt) {
+    throw new Error(`gate ${JSON.stringify(from)} is open at attempt ${state.openGate.attempt}, not ${answer.expectedAttempt}`);
+  }
+  const plan = planGoBack(pipeline, events, from, to);
+  if (!plan.ok) throw new Error(plan.error);
+  if (answer.notes.trim() === "") throw new Error("notes are required to go back: the reopened gate shows them");
+
+  for (const id of plan.reset) await log.append({ runId, stepId: id, kind: "step_reset", payload: { by: `goback:${from}` } });
+  await log.append({
+    runId, stepId: from, kind: "gate_returned",
+    payload: { to, notes: answer.notes, by: answer.by, revise: answer.revise, attempt: state.openGate.attempt },
+  });
+  if (answer.revise) {
+    let lastAnswer: Event | undefined;
+    for (const e of events) if (e.stepId === to && e.kind === "gate_answered") lastAnswer = e;
+    const attempt = Number(lastAnswer?.payload["attempt"] ?? state.gateAttempts[to] ?? 1);
+    await log.append({
+      runId, stepId: to, kind: "gate_answered",
+      payload: { approved: false, notes: answer.notes, by: answer.by, withdrawn: true, returnedFrom: from, attempt },
+    });
+  }
+  return { reset: plan.reset, crossedGates: plan.crossedGates, agents: plan.agents };
+}
+
 type Hashes = Record<string, string | null>;
 
 interface CachedCompletion { inputHashes: Hashes; outputHashes: Hashes; result?: unknown }
@@ -256,6 +363,21 @@ async function execute(opts: RunOptions): Promise<RunResult> {
       : { runId: ctx.runId, stepId, kind, payload });
   };
 
+  // Each step's transitive upstream closure: every step it depends on, directly or through other
+  // steps. The batcher below asks for all of it to be done, not only the direct dependencies,
+  // because a go-back or a withdrawal leaves a crossed gate completed while the work upstream of
+  // that gate is pending again. A step whose only direct dependency is such a gate must wait for
+  // that redo (spec 2026-12-09 §3.6).
+  const upstream = new Map<StepId, Set<StepId>>();
+  for (const step of ordered) {
+    const closure = new Set<StepId>();
+    for (const d of step.dependsOn ?? []) {
+      closure.add(d);
+      for (const u of upstream.get(d) ?? []) closure.add(u);
+    }
+    upstream.set(step.id, closure);
+  }
+
   // One pass over the ordered steps; a gate rejection that reset upstream steps restarts the
   // pass from the top, where the reset steps are pending again and precede the gate.
   pass: for (;;) {
@@ -295,9 +417,9 @@ async function execute(opts: RunOptions): Promise<RunResult> {
       }
 
       // The batch: this step, plus — when it is an agent step and the cap allows — every later
-      // agent step in `ordered` whose dependencies are already terminal. Only agent steps are
-      // batched, so a script, guard, gate or loop step is always a batch of one, which is exactly
-      // the sequential path this code replaced.
+      // agent step in `ordered` whose whole upstream closure is completed or bypassed. Only agent
+      // steps are batched, so a script, guard, gate or loop step is always a batch of one, which is
+      // exactly the sequential path this code replaced.
       const concurrency = Math.max(1, opts.concurrency ?? 1);
       const batch: Step[] = [step];
       if (step.kind === "agent" && concurrency > 1) {
@@ -305,7 +427,11 @@ async function execute(opts: RunOptions): Promise<RunResult> {
           if (batch.length >= concurrency) break;
           if (later === step || later.kind !== "agent" || batch.includes(later)) continue;
           if ((state.steps[later.id] ?? "pending") !== "pending") continue;
-          const ready = (later.dependsOn ?? []).every((d) => ["completed", "bypassed"].includes(state.steps[d] ?? "pending"));
+          let ready = true;
+          for (const d of upstream.get(later.id) ?? []) {
+            const st = state.steps[d] ?? "pending";
+            if (st !== "completed" && st !== "bypassed") { ready = false; break; }
+          }
           if (!ready) continue;
           if (later.when && !(await later.when(ctx))) {
             await emitFor(later.id)("step_skipped", { reason: BYPASS_REASON });
@@ -478,13 +604,11 @@ async function runGateStep(
   const attempts = state.gateAttempts[step.id] ?? 0;
   const maxAttempts = step.maxAttempts ?? 10;
 
-  // The log is append-only, so array position is the authoritative order. Never compare timestamps.
-  let lastGate: Event | undefined;
-  let lastGateAt = -1;
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i];
-    if (e && e.stepId === step.id && (e.kind === "gate_opened" || e.kind === "gate_answered")) { lastGate = e; lastGateAt = i; }
-  }
+  // This gate's own history, plus the two ways a "go back" (spec 2026-12-09 §3.5) reaches it, by
+  // the one rule `lastGateEventAt` states. The log is append-only, so array position is the
+  // authoritative order. Never compare timestamps.
+  const lastGateAt = lastGateEventAt(events, step.id);
+  const lastGate = lastGateAt < 0 ? undefined : events[lastGateAt];
   if (lastGate?.kind === "gate_opened") {
     return {
       kind: "waiting",
@@ -505,14 +629,18 @@ async function runGateStep(
       // in the log still stands, so the gate completes on it.
       return { kind: "completed", result: lastAnswer.payload };
     }
-    // Rejected: run the fix agent (if any), then decide whether another attempt is allowed.
-    if (attempts >= maxAttempts) {
+    // Rejected: run the fix agent (if any), then decide whether another attempt is allowed. The cap
+    // counts this gate's rejections, withdrawn ones included, and not its opens: a "go back"
+    // reopens a gate without rejecting it, and must not spend a rejection (spec 2026-12-09 §3.4).
+    // The attempt number on gate_opened still counts opens, which the stale-tab check relies on.
+    const rejections = events.filter((e) => e.kind === "gate_answered" && e.stepId === step.id && e.payload["approved"] === false).length;
+    if (rejections >= maxAttempts) {
       // This wording is depended on outside the engine: `tools/src/init/init.ts`'s
       // `GATE_EXHAUSTED` matches `/: gate failed: rejected \d+ times?$/` against it, so that the
       // bible interview can treat one file's exhausted gate as a stall and carry on with the rest
       // of the bible. Reword it and that becomes an abort. A rewording breaks a test rather than a
       // run (`tools/test/init.test.ts` exercises exhaustion against the real engine).
-      const error = `rejected ${attempts} times`;
+      const error = `rejected ${rejections} times`;
       await emit("step_failed", { error });
       return { kind: "failed", error };
     }
@@ -580,6 +708,14 @@ async function runGateStep(
     message = step.message(ctx);
   } else {
     return failGate(`gate ${JSON.stringify(step.id)}: neither message nor messageFile is set`);
+  }
+  // A gate reopened by an as-is "go back" says so first (§3.5): the record deriveRunState keeps
+  // under `<id>:returned` until the gate is answered. Absent on every other open, so an ordinary
+  // gate renders exactly as before.
+  const returned = ctx.results[`${step.id}:returned`];
+  if (typeof returned === "object" && returned !== null) {
+    const r = returned as Record<string, unknown>;
+    message = `Returned here from ${String(r["from"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n\n${message}`;
   }
   await emit("gate_opened", { attempt, message });
   return { kind: "waiting", gate: { stepId: step.id, attempt, message, openedAt: new Date().toISOString() } };

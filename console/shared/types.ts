@@ -569,6 +569,17 @@ export interface GateView {
    *  `<productionDir>/<episodeId>/guest-refs`. Absent at every other gate, and absent when the
    *  manifest cannot be read, in which case the page lists the takes as before. */
   casting?: { dir: string; guests: CastingGuest[] };
+  /** The earlier gates of this run the showrunner may go back to from this one: every gate upstream
+   *  of the open gate whose last answer is an approval, in pipeline order, with the engine's standing
+   *  purpose so the select can say what each gate is for. Empty at the first gate of a run
+   *  (spec 2026-12-09 §4.3). */
+  returnable: { stepId: string; purpose: string }[];
+  /** The gate's markdown artifacts that have changed on disk since the step that last wrote them, as
+   *  `handEdits` (engine/src/provenance.ts) answers it from this run's log: the file, and the step
+   *  whose recorded output hash it no longer matches. The page prints one line per entry beside the
+   *  artifact, so an edit made after the review panel's last verdict is on the page and not only in
+   *  the log. Empty when nothing was edited (spec 2026-12-09 §4.3, §5.3). */
+  handEdits: { path: string; recordedBy: string }[];
 }
 
 /** One prompt file an agent step ran, as the run recorded it and as it stands on disk now.

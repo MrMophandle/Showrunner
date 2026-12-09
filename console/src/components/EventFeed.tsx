@@ -87,6 +87,8 @@ export function eventSummary(e: WireEvent): string {
       return `attempt ${String(p["attempt"] ?? 1)}`;
     case "gate_answered":
       return `${p["approved"] === true ? "approved" : "rejected"} by ${str("by") ?? "someone"}${str("notes") !== undefined && str("notes") !== "" ? ` — ${firstLine(str("notes") ?? "")}` : ""}`;
+    case "gate_returned":
+      return `went back to ${str("to") ?? "?"}${p["revise"] === true ? " (revise first)" : ""} by ${str("by") ?? "someone"}${str("notes") !== undefined && str("notes") !== "" ? ` — ${firstLine(str("notes") ?? "")}` : ""}`;
     case "run_started":
       return `pipeline ${str("pipeline") ?? "?"}`;
     case "run_finished":

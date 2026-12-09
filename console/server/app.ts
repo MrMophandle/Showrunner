@@ -5,7 +5,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { stream as streamText, streamSSE } from "hono/streaming";
 import {
   ENGINE_VERSION, EventLog, STAGES, answerGate, deriveRunState, describePipeline, episodePipeline,
-  hashFile, latestRunId, listEpisodeIds, mintRunId, parseEpisodeId, resetSteps, resumeRun,
+  goBack, hashFile, latestRunId, listEpisodeIds, mintRunId, parseEpisodeId, planGoBack, resetSteps, resumeRun,
   withdrawApproval,
   type Pipeline, type PipelineDescription, type QueryFn, type RunState,
 } from "@showrunner/engine";
@@ -1000,6 +1000,58 @@ export function createApp(
     }
     const { pid } = await spawnWorker(ctx, id, run);
     return c.json({ runId: run, pid, reset, survivingGates });
+  });
+
+  /** The preview of a "go back" (spec 2026-12-09 §4.2): what the engine would reset and which
+   *  approved gates it would walk past, for the run's open gate as `from` and `?to=` as the target.
+   *  A refusal is a 200 carrying `{ ok: false, error }`, because it is an answer the Gate page prints
+   *  beside the select and not a failure of the request. Reads only, so a read-only show may ask. */
+  app.get("/api/shows/:show/episodes/:id/runs/:run/go-back", async (c) => {
+    const ctx = c.get("ctx");
+    const store = c.get("store");
+    const checked = checkIds(c);
+    if (!checked.ok) return c.json({ error: checked.error }, 400);
+    const { id, run } = checked;
+    const to = c.req.query("to");
+    if (to === undefined || to === "") return c.json({ error: "to must name a gate" }, 400);
+    const { events } = await store.get(id, run);
+    const open = deriveRunState(events).openGate;
+    if (open === undefined) return c.json({ ok: false, error: `run ${run} has no open gate` });
+    return c.json(planGoBack(pipelineFor(ctx, id), events, open.stepId, to));
+  });
+
+  /** The showrunner's "go back" (spec 2026-12-09 §4.1): from the open gate `from` to the earlier
+   *  approved gate `to`, with notes and the choice of revising first. The engine writes the events
+   *  and refuses the mistakes (409, its own wording); this route checks shapes, the lock, and spawns
+   *  the worker that carries the run back, as `withdraw` does. */
+  app.post("/api/shows/:show/episodes/:id/runs/:run/go-back", async (c) => {
+    const ctx = c.get("ctx");
+    const checked = checkIds(c);
+    if (!checked.ok) return c.json({ error: checked.error }, 400);
+    const { id, run } = checked;
+    const body = await readJsonBody(c);
+    const from = body["from"];
+    const to = body["to"];
+    const notes = body["notes"] ?? "";
+    const revise = body["revise"];
+    const expectedAttempt = body["expectedAttempt"];
+    if (typeof from !== "string" || from === "") return c.json({ error: "from must be a non-empty string" }, 400);
+    if (typeof to !== "string" || to === "") return c.json({ error: "to must be a non-empty string" }, 400);
+    if (typeof notes !== "string") return c.json({ error: "notes must be a string" }, 400);
+    if (typeof revise !== "boolean") return c.json({ error: "revise must be true or false" }, 400);
+    if (!Number.isInteger(expectedAttempt)) return c.json({ error: "expectedAttempt must be an integer" }, 400);
+    const held = await readLock(ctx, id, run);
+    if (held?.alive === true) return c.json({ error: `run ${run} is held by pid ${held.pid}` }, 409);
+    let result: { reset: string[]; crossedGates: string[]; agents: string[] };
+    try {
+      result = await goBack(pipelineFor(ctx, id), logOf(ctx, id, run), run, from, to, {
+        notes, by: ctx.operator, revise, expectedAttempt: expectedAttempt as number,
+      });
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 409);
+    }
+    const { pid } = await spawnWorker(ctx, id, run);
+    return c.json({ runId: run, pid, ...result });
   });
 
   // ── the bible ─────────────────────────────────────────────────────────────────────────────
