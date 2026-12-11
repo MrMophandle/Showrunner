@@ -3,7 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import {
   deriveRunState, describePipeline, episodePipeline, formatFilename, handEdits, mixFilename,
   parseEpisodeId, planGoBack,
-  slugName, type ShowConfig,
+  slugName, type Event, type ShowConfig,
 } from "@showrunner/engine";
 import type { CastingGuest, GateArtifact, GateView } from "../shared/types.js";
 import { roundOf, type RunStore } from "./runs.js";
@@ -186,18 +186,36 @@ export function guestRefsDirOf(show: ShowConfig, episodeId: string): string {
  *  file a pick changes and the only place that says which cast names are guests: a directory of
  *  WAVs names takes, not casting. An unreadable or unparseable manifest is undefined and not an
  *  error, so a gate whose `tts-script.json` the agent has not written yet still draws. */
-export async function castingOf(ctx: ShowContext, episodeId: string): Promise<GateView["casting"]> {
+export async function castingOf(ctx: ShowContext, episodeId: string, events: Event[] = []): Promise<GateView["casting"]> {
   const manifestRel = `${ctx.productionDir}/${episodeId}/tts-script.json`;
   let parsed: unknown;
   try { parsed = JSON.parse(await readFile(path.join(ctx.showRoot, manifestRel), "utf8")); } catch { return undefined; }
   const cast = (parsed as { cast?: unknown })?.cast;
   if (typeof cast !== "object" || cast === null) return undefined;
+  // The run's last approved casting answer carries the showrunner's picks (spec 2026-12-11 §3.5),
+  // which is the copy that survives tts-script rebuilding the manifest. A re-asked casting gate —
+  // and equally an ordinary rejection round — pre-selects from it, so an unchanged casting is one
+  // click of approve.
+  let picks: Record<string, unknown> = {};
+  for (const e of events) {
+    if (e.kind === "gate_answered" && e.stepId === "casting-gate" && e.payload["approved"] === true
+      && typeof e.payload["picks"] === "object" && e.payload["picks"] !== null && !Array.isArray(e.payload["picks"])) {
+      picks = e.payload["picks"] as Record<string, unknown>;
+    }
+  }
   const guests: CastingGuest[] = [];
   for (const [name, entry] of Object.entries(cast as Record<string, unknown>)) {
     if (typeof entry !== "object" || entry === null) continue;
     const e = entry as { ref?: unknown; guest?: unknown };
     if (e.guest !== true || typeof e.ref !== "string") continue;
-    guests.push({ name, slug: slugName(name), current: e.ref });
+    // A prior pick is offered as the default only while its take is still on disk: a take swept
+    // or renamed since the answer is not a choice, and the page says so instead of selecting it.
+    let prior: string | undefined;
+    const picked = picks[name];
+    if (typeof picked === "string") {
+      try { if ((await stat(path.join(ctx.showRoot, picked))).isFile()) prior = picked; } catch { /* gone: no default */ }
+    }
+    guests.push({ name, slug: slugName(name), current: e.ref, ...(prior !== undefined ? { prior } : {}) });
   }
   if (guests.length === 0) return undefined;
   return { dir: guestRefsDirOf(ctx.show, episodeId), guests };
@@ -249,7 +267,7 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
 
   // The casting gate alone carries its guests, so the answer can name a take per guest. Every
   // other gate asks about one artifact and has nothing to choose between.
-  const casting = gate.stepId === "casting-gate" ? await castingOf(ctx, episodeId) : undefined;
+  const casting = gate.stepId === "casting-gate" ? await castingOf(ctx, episodeId, events) : undefined;
 
   // The gates the showrunner may go back to from here (spec 2026-12-09 §4.3): every gate for which
   // the engine's `planGoBack` answers ok with the open gate as `from`. That one call is the whole

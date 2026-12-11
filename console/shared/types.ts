@@ -514,7 +514,14 @@ export interface FileWritten { path: string; hash: string; bytes: number }
  *  slug the engine's record is keyed by, and the candidate takes on disk are named by the same
  *  rule. A guest written "the Warden" in the cast is filed as `warden` and has takes named
  *  `warden-1.wav`, which a rule that kept the article would find in neither place. */
-export interface CastingGuest { name: string; slug: string; current: string }
+export interface CastingGuest {
+  name: string; slug: string; current: string;
+  /** The take the showrunner picked in this run's last approved casting answer, show-relative —
+   *  the page pre-selects it so an unchanged casting is one click of approve (spec 2026-12-11
+   *  §4.1). Present only while that take still exists on disk: a take swept or renamed since the
+   *  answer is not offered, and the page says the earlier pick is gone instead of selecting it. */
+  prior?: string;
+}
 
 /** Everything the Gate page draws: the question the gate is asking, the files it is asking about,
  *  and the evidence the pipeline gathered before it asked.

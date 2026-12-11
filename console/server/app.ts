@@ -860,9 +860,13 @@ export function createApp(
       written = { before: applied.before, wrote: applied.wrote };
     }
     try {
+      // The picks ride the answer as well as the manifest (spec 2026-12-11 §3.5): the manifest
+      // copy dies whenever tts-script rebuilds it, so the recorded answer is the durable copy a
+      // re-asked casting gate pre-selects from.
       await answerGate(logOf(ctx, id, run), run, stepId, {
         approved, notes, by: ctx.operator,
         ...(typeof expectedAttempt === "number" ? { expectedAttempt } : {}),
+        ...(picks !== undefined ? { picks: picks as Record<string, string> } : {}),
       });
     } catch (err) {
       const message = (err as Error).message;
