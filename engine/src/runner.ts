@@ -60,7 +60,7 @@ export type RunResult =
  *  the gate's `rerunOnReject` set and reopens the gate at the next attempt. */
 export async function answerGate(
   log: EventLog, runId: string, stepId: StepId,
-  answer: { approved: boolean; notes?: string; by?: string; expectedAttempt?: number },
+  answer: { approved: boolean; notes?: string; by?: string; expectedAttempt?: number; picks?: Record<string, string> },
 ): Promise<void> {
   const events = await log.read();
   // An empty log is named plainly rather than through the run-id mismatch below, whose message
@@ -86,6 +86,11 @@ export async function answerGate(
   const payload: Record<string, unknown> = { approved: answer.approved, waitedMs, attempt: state.openGate.attempt };
   if (answer.notes !== undefined) payload["notes"] = answer.notes;
   if (answer.by !== undefined) payload["by"] = answer.by;
+  // The casting picks ride the answer verbatim (spec 2026-12-11 §3.5): the manifest copy of a
+  // pick dies whenever tts-script rebuilds the manifest — which is exactly what a return does —
+  // so the durable copy of the showrunner's casting is his recorded answer, and the re-asked
+  // casting gate pre-selects from it.
+  if (answer.picks !== undefined) payload["picks"] = answer.picks;
   await log.append({ runId, stepId, kind: "gate_answered", payload });
 }
 

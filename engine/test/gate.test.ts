@@ -47,6 +47,22 @@ describe("gates", () => {
     expect(events.some((e) => e.kind === "step_completed" && e.stepId === "after")).toBe(true);
   });
 
+  it("records the casting picks verbatim in the answer, and omits the key when none are given", async () => {
+    // Spec 2026-12-11 §3.5: the manifest copy of a pick dies when tts-script rebuilds the
+    // manifest, so the durable copy is the recorded answer, which the re-asked gate reads.
+    const { pipeline, log, ctx, executors } = await setup();
+    await run({ pipeline, ctx, log, executors });
+    await answerGate(log, "r1", "g", { approved: true, by: "t", picks: { Pim: "Production/s02e01/casting/pim/pim-2.wav" } });
+    const answered = (await log.read()).find((e) => e.kind === "gate_answered");
+    expect(answered?.payload["picks"]).toEqual({ Pim: "Production/s02e01/casting/pim/pim-2.wav" });
+
+    const { pipeline: p2, log: log2, ctx: ctx2, executors: ex2 } = await setup();
+    await run({ pipeline: p2, ctx: ctx2, log: log2, executors: ex2 });
+    await answerGate(log2, "r1", "g", { approved: true, by: "t" });
+    const bare = (await log2.read()).find((e) => e.kind === "gate_answered");
+    expect("picks" in (bare?.payload ?? {})).toBe(false);
+  });
+
   it("on rejection runs the fix agent with the notes, then reopens the gate as attempt 2", async () => {
     const { pipeline, log, ctx, executors, fixCalls } = await setup();
     await run({ pipeline, ctx, log, executors });
