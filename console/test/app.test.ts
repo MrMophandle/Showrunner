@@ -678,7 +678,7 @@ describe("the actions", () => {
     ]);
     const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=script-gate");
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, reset: ["publish-copy", "write-commit", "tts-script", "audio-mix"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"] });
+    expect(await res.json()).toEqual({ ok: true, reset: ["publish-copy", "write-commit", "tts-script", "audio-mix"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"], sweeps: ["audio-mix"] });
     const bad = await app.request("/api/shows/show/episodes/s02e01/runs/r1/go-back?to=image-gate");
     expect(bad.status).toBe(200);
     expect(await bad.json()).toEqual({ ok: false, error: 'gate "image-gate" is not upstream of gate "audio-gate"' });
@@ -686,7 +686,7 @@ describe("the actions", () => {
     store.close();
   });
 
-  it("POST …/go-back closes the open gate, resets downstream of the target, keeps the crossed gate, and spawns", async () => {
+  it("POST …/go-back closes the open gate, resets downstream of the target, records the crossed gate for its re-ask, and spawns", async () => {
     const { root, app, store } = await appWith(await makeShow());
     const approved = (stepId: string) => ([
       { stepId, kind: "gate_opened", payload: { attempt: 1, message: `approve ${stepId}` } },
@@ -706,7 +706,7 @@ describe("the actions", () => {
     expect(typeof body.pid).toBe("number");
     const events = await logEvents(root, "r1");
     const returned = events.find((e) => e.kind === "gate_returned");
-    expect(returned).toMatchObject({ stepId: "audio-gate", payload: { to: "script-gate", notes: "scene two reads wrong aloud", by: "console:test", revise: false, attempt: 1 } });
+    expect(returned).toMatchObject({ stepId: "audio-gate", payload: { to: "script-gate", notes: "scene two reads wrong aloud", by: "console:test", revise: false, attempt: 1, crossedGates: ["casting-gate"] } });
     expect(events.filter((e) => e.kind === "step_reset").map((e) => [e.stepId, e.payload["by"]])).toEqual([["tts-script", "goback:audio-gate"]]);
     expect(events.filter((e) => e.kind === "gate_answered" && e.stepId === "script-gate")).toHaveLength(1);
     store.close();

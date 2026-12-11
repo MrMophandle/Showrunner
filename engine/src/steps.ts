@@ -48,6 +48,13 @@ interface StepBase {
   inputs?: string[];
   /** Files (relative to showRoot) this step writes. Hashed on completion and recorded. */
   outputs?: string[];
+  /** The files this step's execution writes beyond its declared `outputs` — or recomputes freely —
+   *  that a go-back must delete when the step is reset, as show-relative paths; a directory
+   *  deletes recursively (spec 2026-12-11 §3.3). Declared only where a script's own skip logic or
+   *  an undeclared output could otherwise serve bytes from before the return (the stale-audio
+   *  incident of 2026-12-10). A path the showrunner's own hand made is never listed: compute the
+   *  list and leave hand-made entries out. Absent, the return deletes nothing for this step. */
+  derived?: (showRoot: string) => Promise<string[]>;
   /** Spec §4.3's condition. When it returns false the step is bypassed: a step_skipped with the
    *  reason "when: false" is logged, and — unlike a step skipped by a broken dependency — the
    *  steps that depend on it still run. */

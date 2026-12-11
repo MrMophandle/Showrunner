@@ -1,4 +1,5 @@
 import path from "node:path";
+import { rm } from "node:fs/promises";
 import type { EventLog, Event } from "./events.js";
 import { downstreamOf, orderSteps, pipelineHash } from "./pipeline.js";
 import { ENGINE_VERSION } from "./version.js";
@@ -151,7 +152,7 @@ export async function withdrawApproval(
   return ids;
 }
 
-export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[] } | { ok: false; error: string };
+export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[]; sweeps: StepId[] } | { ok: false; error: string };
 
 /** The position in `events` of the last event that decides whether gate `stepId` is open, answered
  *  or returned from, or -1 when there is none. It is the one home of that rule (spec 2026-12-09
@@ -212,23 +213,35 @@ export function planGoBack(pipeline: Pipeline, events: Event[], from: StepId, to
   const belowFrom = new Set(downstreamOf(pipeline, [from]));
   const crossedGates = below.filter((id) => id !== to && !belowFrom.has(id) && byId.get(id)?.kind === "gate" && state.steps[id] === "completed");
   const agents = reset.filter((id) => byId.get(id)?.kind === "agent");
-  return { ok: true, reset, crossedGates, agents };
+  // The reset steps whose generated files the return deletes (spec 2026-12-11 §3.3), named here
+  // without touching the filesystem so the preview can say what a click will sweep.
+  const sweeps = reset.filter((id) => byId.get(id)?.derived !== undefined);
+  return { ok: true, reset, crossedGates, agents, sweeps };
 }
 
-/** The showrunner's "go back" (spec 2026-12-09 §3.2): from the open gate `from`, return to the
- *  earlier approved gate `to`. The open gate closes unanswered; every non-gate step downstream of
- *  `to` is reset; the gates crossed on the way keep their approvals; and `to` reopens — at once on
- *  the current artifact when `revise` is false, or after its fix agent and re-run set act on the
- *  notes when `revise` is true, which is the `withdrawApproval` answer with `returnedFrom` added.
+/** The showrunner's "go back" (spec 2026-12-09 §3.2, amended by spec 2026-12-11): from the open
+ *  gate `from`, return to the earlier approved gate `to`. The open gate closes unanswered; every
+ *  non-gate step downstream of `to` is reset and its declared `derived` files are deleted (the
+ *  sweep, spec 2026-12-11 §3.3); the gates crossed on the way are re-asked on the way forward,
+ *  each with the showrunner's previous answer named (spec 2026-12-11 §2); and `to` reopens — at
+ *  once on the current artifact when `revise` is false, or after its fix agent and re-run set act
+ *  on the notes when `revise` is true, which is the `withdrawApproval` answer with `returnedFrom`
+ *  added.
  *
- *  Refused, in this order and each before anything is written: an empty log, a wrong run id, a
- *  gate that is not the open one, a stale `expectedAttempt`, a target that is not a gate, a target
- *  not upstream of `from`, a target whose last answer is not an approval, and empty notes. The
- *  three wordings shared with `answerGate` and `withdrawApproval` are theirs verbatim. */
+ *  Refused, in this order and each before anything is written or deleted: an empty log, a wrong
+ *  run id, a gate that is not the open one, a stale `expectedAttempt`, a target that is not a
+ *  gate, a target not upstream of `from`, a target whose last answer is not an approval, and empty
+ *  notes. The three wordings shared with `answerGate` and `withdrawApproval` are theirs verbatim.
+ *
+ *  The sweep runs after every refusal and before the first event is appended. That order is the
+ *  crash-safe one: a crash between the two leaves the gate still open and the files gone, and a
+ *  second click deletes nothing and writes the events — where append-then-delete could record a
+ *  return whose stale files survived, which is the 2026-12-10 stale-audio incident again. */
 export async function goBack(
   pipeline: Pipeline, log: EventLog, runId: string, from: StepId, to: StepId,
   answer: { notes: string; by: string; revise: boolean; expectedAttempt?: number },
-): Promise<{ reset: StepId[]; crossedGates: StepId[]; agents: StepId[] }> {
+  showRoot: string,
+): Promise<{ reset: StepId[]; crossedGates: StepId[]; agents: StepId[]; sweeps: StepId[] }> {
   const events = await log.read();
   if (events.length === 0) throw new Error(`no run in the log at ${log.path}`);
   const state = deriveRunState(events);
@@ -244,6 +257,17 @@ export async function goBack(
   const plan = planGoBack(pipeline, events, from, to);
   if (!plan.ok) throw new Error(plan.error);
   if (answer.notes.trim() === "") throw new Error("notes are required to go back: the reopened gate shows them");
+
+  // The sweep (spec 2026-12-11 §3.3): the generated files of every reset step that declares them,
+  // deleted before any event is appended. A `derived` list that cannot be computed aborts the
+  // return here, with nothing written and nothing yet deleted beyond earlier entries — the gate
+  // stays open and the click can be taken again.
+  const stepById = new Map(pipeline.steps.map((s) => [s.id, s] as const));
+  const swept = new Set<string>();
+  for (const id of plan.sweeps) {
+    for (const rel of await stepById.get(id)!.derived!(showRoot)) swept.add(rel);
+  }
+  for (const rel of swept) await rm(path.join(showRoot, rel), { recursive: true, force: true });
 
   for (const id of plan.reset) await log.append({ runId, stepId: id, kind: "step_reset", payload: { by: `goback:${from}` } });
   await log.append({
@@ -261,7 +285,7 @@ export async function goBack(
       payload: { approved: false, notes: answer.notes, by: answer.by, withdrawn: true, returnedFrom: from, attempt },
     });
   }
-  return { reset: plan.reset, crossedGates: plan.crossedGates, agents: plan.agents };
+  return { reset: plan.reset, crossedGates: plan.crossedGates, agents: plan.agents, sweeps: plan.sweeps };
 }
 
 type Hashes = Record<string, string | null>;

@@ -141,7 +141,7 @@ describe("readiness after a return", () => {
     await run(opts);
     await answerGate(log, "r1", "g2", { approved: true, by: "t" });
     expect(await run(opts)).toMatchObject({ status: "waiting", gate: { stepId: "g3" } });
-    await goBack(pipeline, log, "r1", "g3", "g", { revise: false, notes: "the mix is wrong", by: "t" });
+    await goBack(pipeline, log, "r1", "g3", "g", { revise: false, notes: "the mix is wrong", by: "t" }, opts.ctx.showRoot);
     expect(await run(opts)).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
     await answerGate(log, "r1", "g", { approved: true, by: "t" });
     calls.length = 0;
