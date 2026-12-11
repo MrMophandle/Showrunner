@@ -1,4 +1,5 @@
 import path from "node:path";
+import { rm } from "node:fs/promises";
 import type { EventLog, Event } from "./events.js";
 import { downstreamOf, orderSteps, pipelineHash } from "./pipeline.js";
 import { ENGINE_VERSION } from "./version.js";
@@ -59,7 +60,7 @@ export type RunResult =
  *  the gate's `rerunOnReject` set and reopens the gate at the next attempt. */
 export async function answerGate(
   log: EventLog, runId: string, stepId: StepId,
-  answer: { approved: boolean; notes?: string; by?: string; expectedAttempt?: number },
+  answer: { approved: boolean; notes?: string; by?: string; expectedAttempt?: number; picks?: Record<string, string> },
 ): Promise<void> {
   const events = await log.read();
   // An empty log is named plainly rather than through the run-id mismatch below, whose message
@@ -85,6 +86,11 @@ export async function answerGate(
   const payload: Record<string, unknown> = { approved: answer.approved, waitedMs, attempt: state.openGate.attempt };
   if (answer.notes !== undefined) payload["notes"] = answer.notes;
   if (answer.by !== undefined) payload["by"] = answer.by;
+  // The casting picks ride the answer verbatim (spec 2026-12-11 §3.5): the manifest copy of a
+  // pick dies whenever tts-script rebuilds the manifest — which is exactly what a return does —
+  // so the durable copy of the showrunner's casting is his recorded answer, and the re-asked
+  // casting gate pre-selects from it.
+  if (answer.picks !== undefined) payload["picks"] = answer.picks;
   await log.append({ runId, stepId, kind: "gate_answered", payload });
 }
 
@@ -151,7 +157,7 @@ export async function withdrawApproval(
   return ids;
 }
 
-export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[] } | { ok: false; error: string };
+export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; agents: StepId[]; sweeps: StepId[] } | { ok: false; error: string };
 
 /** The position in `events` of the last event that decides whether gate `stepId` is open, answered
  *  or returned from, or -1 when there is none. It is the one home of that rule (spec 2026-12-09
@@ -160,7 +166,10 @@ export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; ag
  *  `gate_answered` and `gate_returned`, plus every `gate_returned` whose `payload.to` names the gate
  *  with `revise` not true: an as-is return reopens its target, so the target's earlier approval no
  *  longer stands. A revise return is followed by a `gate_answered` on its target, which the scan
- *  finds on its own. The log is append-only, so array position is the authoritative order. */
+ *  finds on its own. A `gate_returned` whose `payload.crossedGates` lists the gate also counts
+ *  (spec 2026-12-11 §3.2): a crossed gate is re-asked on the way forward, revise or not, so its
+ *  earlier approval no longer stands either. The log is append-only, so array position is the
+ *  authoritative order. */
 export function lastGateEventAt(events: Event[], stepId: StepId): number {
   let at = -1;
   for (let i = 0; i < events.length; i++) {
@@ -168,7 +177,8 @@ export function lastGateEventAt(events: Event[], stepId: StepId): number {
     if (!e) continue;
     const own = e.stepId === stepId && (e.kind === "gate_opened" || e.kind === "gate_answered" || e.kind === "gate_returned");
     const target = e.kind === "gate_returned" && e.payload["to"] === stepId && e.payload["revise"] !== true;
-    if (own || target) at = i;
+    const crossed = e.kind === "gate_returned" && Array.isArray(e.payload["crossedGates"]) && (e.payload["crossedGates"] as unknown[]).includes(stepId);
+    if (own || target || crossed) at = i;
   }
   return at;
 }
@@ -180,10 +190,12 @@ export function lastGateEvent(events: Event[], stepId: StepId): Event | undefine
 }
 
 /** What a "go back" from the open gate `from` to the earlier gate `to` would do, without doing it
- *  (spec 2026-12-09 §3.3): the non-gate steps downstream of `to` that have a status, which `goBack`
- *  resets, the approved gates strictly between the two, which keep their approvals and are walked
- *  past, and `agents`, the reset steps that are agent steps, which rerun whether or not anything
- *  was edited because an agent step is never served from cache. The refusals it answers are the
+ *  (spec 2026-12-09 §3.3, amended by spec 2026-12-11): `reset`, the non-gate steps downstream of
+ *  `to` that have a status, which `goBack` resets; `crossedGates`, the approved gates strictly
+ *  between the two, which are re-asked on the way forward with the showrunner's previous answer
+ *  named (spec 2026-12-11 §2); `agents`, the reset steps that are agent steps, which rerun whether
+ *  or not anything was edited because an agent step is never served from cache; and `sweeps`, the
+ *  reset steps whose declared `derived` files the return deletes. The refusals it answers are the
  *  four that depend only on the log and the pipeline (§3.2 items 3, 5, 6, 7), in the same words
  *  `goBack` throws them with; the console's preview route shows the answer beside the select
  *  before the showrunner clicks. */
@@ -208,23 +220,35 @@ export function planGoBack(pipeline: Pipeline, events: Event[], from: StepId, to
   const belowFrom = new Set(downstreamOf(pipeline, [from]));
   const crossedGates = below.filter((id) => id !== to && !belowFrom.has(id) && byId.get(id)?.kind === "gate" && state.steps[id] === "completed");
   const agents = reset.filter((id) => byId.get(id)?.kind === "agent");
-  return { ok: true, reset, crossedGates, agents };
+  // The reset steps whose generated files the return deletes (spec 2026-12-11 §3.3), named here
+  // without touching the filesystem so the preview can say what a click will sweep.
+  const sweeps = reset.filter((id) => byId.get(id)?.derived !== undefined);
+  return { ok: true, reset, crossedGates, agents, sweeps };
 }
 
-/** The showrunner's "go back" (spec 2026-12-09 §3.2): from the open gate `from`, return to the
- *  earlier approved gate `to`. The open gate closes unanswered; every non-gate step downstream of
- *  `to` is reset; the gates crossed on the way keep their approvals; and `to` reopens — at once on
- *  the current artifact when `revise` is false, or after its fix agent and re-run set act on the
- *  notes when `revise` is true, which is the `withdrawApproval` answer with `returnedFrom` added.
+/** The showrunner's "go back" (spec 2026-12-09 §3.2, amended by spec 2026-12-11): from the open
+ *  gate `from`, return to the earlier approved gate `to`. The open gate closes unanswered; every
+ *  non-gate step downstream of `to` is reset and its declared `derived` files are deleted (the
+ *  sweep, spec 2026-12-11 §3.3); the gates crossed on the way are re-asked on the way forward,
+ *  each with the showrunner's previous answer named (spec 2026-12-11 §2); and `to` reopens — at
+ *  once on the current artifact when `revise` is false, or after its fix agent and re-run set act
+ *  on the notes when `revise` is true, which is the `withdrawApproval` answer with `returnedFrom`
+ *  added.
  *
- *  Refused, in this order and each before anything is written: an empty log, a wrong run id, a
- *  gate that is not the open one, a stale `expectedAttempt`, a target that is not a gate, a target
- *  not upstream of `from`, a target whose last answer is not an approval, and empty notes. The
- *  three wordings shared with `answerGate` and `withdrawApproval` are theirs verbatim. */
+ *  Refused, in this order and each before anything is written or deleted: an empty log, a wrong
+ *  run id, a gate that is not the open one, a stale `expectedAttempt`, a target that is not a
+ *  gate, a target not upstream of `from`, a target whose last answer is not an approval, and empty
+ *  notes. The three wordings shared with `answerGate` and `withdrawApproval` are theirs verbatim.
+ *
+ *  The sweep runs after every refusal and before the first event is appended. That order is the
+ *  crash-safe one: a crash between the two leaves the gate still open and the files gone, and a
+ *  second click deletes nothing and writes the events — where append-then-delete could record a
+ *  return whose stale files survived, which is the 2026-12-10 stale-audio incident again. */
 export async function goBack(
   pipeline: Pipeline, log: EventLog, runId: string, from: StepId, to: StepId,
   answer: { notes: string; by: string; revise: boolean; expectedAttempt?: number },
-): Promise<{ reset: StepId[]; crossedGates: StepId[]; agents: StepId[] }> {
+  showRoot: string,
+): Promise<{ reset: StepId[]; crossedGates: StepId[]; agents: StepId[]; sweeps: StepId[] }> {
   const events = await log.read();
   if (events.length === 0) throw new Error(`no run in the log at ${log.path}`);
   const state = deriveRunState(events);
@@ -241,10 +265,33 @@ export async function goBack(
   if (!plan.ok) throw new Error(plan.error);
   if (answer.notes.trim() === "") throw new Error("notes are required to go back: the reopened gate shows them");
 
+  // The sweep (spec 2026-12-11 §3.3): the generated files of every reset step that declares them,
+  // deleted before any event is appended. A `derived` list that cannot be computed aborts the
+  // return here, with nothing written and nothing deleted — every path is collected and fenced
+  // before the first `rm` — and the gate stays open for the click to be taken again. The fence is
+  // non-negotiable because a `derived` list can be built from agent-written data (the shot list),
+  // and this is a recursive forced delete: a path that resolves outside the show root is refused
+  // by name, never deleted.
+  const stepById = new Map(pipeline.steps.map((s) => [s.id, s] as const));
+  const fence = path.resolve(showRoot);
+  const swept = new Set<string>();
+  for (const id of plan.sweeps) {
+    for (const rel of await stepById.get(id)!.derived!(showRoot)) {
+      const abs = path.resolve(showRoot, rel);
+      if (abs !== fence && !abs.startsWith(fence + path.sep)) {
+        throw new Error(`derived path of ${JSON.stringify(id)} escapes the show root and nothing was deleted: ${JSON.stringify(rel)}`);
+      }
+      swept.add(abs);
+    }
+  }
+  for (const abs of swept) await rm(abs, { recursive: true, force: true });
+
   for (const id of plan.reset) await log.append({ runId, stepId: id, kind: "step_reset", payload: { by: `goback:${from}` } });
   await log.append({
     runId, stepId: from, kind: "gate_returned",
-    payload: { to, notes: answer.notes, by: answer.by, revise: answer.revise, attempt: state.openGate.attempt },
+    // `crossedGates` rides the event (spec 2026-12-11 §3.1) so deriveRunState can re-ask those
+    // gates without knowing the pipeline. A log written before the key replays as it was recorded.
+    payload: { to, notes: answer.notes, by: answer.by, revise: answer.revise, attempt: state.openGate.attempt, crossedGates: plan.crossedGates },
   });
   if (answer.revise) {
     let lastAnswer: Event | undefined;
@@ -255,7 +302,7 @@ export async function goBack(
       payload: { approved: false, notes: answer.notes, by: answer.by, withdrawn: true, returnedFrom: from, attempt },
     });
   }
-  return { reset: plan.reset, crossedGates: plan.crossedGates, agents: plan.agents };
+  return { reset: plan.reset, crossedGates: plan.crossedGates, agents: plan.agents, sweeps: plan.sweeps };
 }
 
 type Hashes = Record<string, string | null>;
@@ -716,6 +763,20 @@ async function runGateStep(
   if (typeof returned === "object" && returned !== null) {
     const r = returned as Record<string, unknown>;
     message = `Returned here from ${String(r["from"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n\n${message}`;
+  }
+  // A gate a return crossed says it is a re-ask first, and names the previous approval so an
+  // unchanged decision is one read and one click (spec 2026-12-11 §3.2). The record lives under
+  // `<id>:reasked` until the gate is answered; absent on every other open.
+  const reasked = ctx.results[`${step.id}:reasked`];
+  if (typeof reasked === "object" && reasked !== null) {
+    const r = reasked as Record<string, unknown>;
+    let prior: Event | undefined;
+    for (const e of events) {
+      if (e.stepId === step.id && e.kind === "gate_answered" && e.payload["approved"] === true) prior = e;
+    }
+    const approvedAt = prior === undefined ? "" : ` (attempt ${String(prior.payload["attempt"] ?? "?")})`;
+    message = `This gate is asked again on the way forward, after the return from ${String(r["from"] ?? "?")} to ${String(r["to"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n`
+      + `You approved this gate before the return${approvedAt}. Approve it again to continue, or answer differently if the redone work changed your mind.\n\n${message}`;
   }
   await emit("gate_opened", { attempt, message });
   return { kind: "waiting", gate: { stepId: step.id, attempt, message, openedAt: new Date().toISOString() } };

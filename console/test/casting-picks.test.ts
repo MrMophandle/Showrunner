@@ -69,7 +69,58 @@ describe("picks on the casting gate's answer", () => {
     expect(m.cast["Maeve"]?.ref).toBe(`${REFS}/maeve-1.wav`);
     expect(m.cast["narrator"]?.ref).toBe("Production/voice-refs/narrator.wav");
     const { events } = await store.get("s02e01", "r1");
-    expect(events.some((e) => e.kind === "gate_answered")).toBe(true);
+    // The answer carries the picks verbatim (spec 2026-12-11 §3.5): the manifest copy dies when
+    // tts-script rebuilds it, so the recorded answer is what a re-asked gate pre-selects from.
+    const answered = events.find((e) => e.kind === "gate_answered");
+    expect(answered?.payload["picks"]).toEqual({ Pim: `${REFS}/pim-2.wav` });
+    store.close();
+  });
+
+  it("hands the last approved answer's pick to the view as `prior`, verbatim, gone take or not", async () => {
+    // Spec 2026-12-11 §4.1: the casting gate reopened after an approval — a rejection round or a
+    // re-ask after a return — gets the showrunner's earlier pick from the recorded answer. It is
+    // sent even when the take no longer exists (Maeve's here), because the page must name a gone
+    // pick rather than silently select nothing; whether to pre-select is decided against the
+    // directory listing the page draws.
+    const { app, ctx, store } = await parkedAtCasting();
+    void app;
+    await seedRun(path.join(ctx.showRoot), "s02e01", "r2", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 1, message: "Approve casting-gate." } },
+      {
+        stepId: "casting-gate", kind: "gate_answered",
+        payload: { approved: true, attempt: 1, by: "console:test", picks: { Pim: `${REFS}/pim-2.wav`, Maeve: `${REFS}/maeve-9.wav` } },
+      },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 2, message: "Approve casting-gate." } },
+    ] as SeedEvent[]);
+    const view = await gateView(ctx, store, "s02e01", "r2");
+    const guests = view?.casting?.guests ?? [];
+    expect(guests.find((g) => g.name === "Pim")?.prior).toBe(`${REFS}/pim-2.wav`);
+    expect(guests.find((g) => g.name === "Maeve")?.prior).toBe(`${REFS}/maeve-9.wav`);
+    expect("prior" in (guests.find((g) => g.name === "narrator") ?? { })).toBe(false);
+    store.close();
+  });
+
+  it("a later approval without picks supersedes an earlier answer's picks: no `prior` is offered", async () => {
+    // Approving with nothing selected is a decision too. An older answer's pick coming back as
+    // the default would pre-select a take the showrunner last decided against.
+    const { app, ctx, store } = await parkedAtCasting();
+    void app;
+    await seedRun(path.join(ctx.showRoot), "s02e01", "r3", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 1, message: "Approve casting-gate." } },
+      {
+        stepId: "casting-gate", kind: "gate_answered",
+        payload: { approved: true, attempt: 1, by: "console:test", picks: { Pim: `${REFS}/pim-2.wav` } },
+      },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 2, message: "Approve casting-gate." } },
+      { stepId: "casting-gate", kind: "gate_answered", payload: { approved: true, attempt: 2, by: "console:test" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 3, message: "Approve casting-gate." } },
+    ] as SeedEvent[]);
+    const view = await gateView(ctx, store, "s02e01", "r3");
+    const guests = view?.casting?.guests ?? [];
+    expect(guests.length).toBeGreaterThan(0);
+    expect(guests.every((g) => !("prior" in g))).toBe(true);
     store.close();
   });
 

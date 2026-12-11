@@ -163,6 +163,46 @@ describe("episodePipeline", () => {
     }
   });
 
+  it("declares the sweep's derived files: all audio for the TTS steps, generated PNGs but never a showrunner-made shot for the renderers", async () => {
+    // Spec 2026-12-11 §3.4. A go-back deletes these, so a skip-if-exists can never serve bytes
+    // rendered from before the return; a shot the showrunner supplied is his decision and is
+    // never listed (his ruling of 2026-12-11).
+    const derivedOf = (id: string) => {
+      const step = p.steps.find((s) => s.id === id) as { derived?: (showRoot: string) => Promise<string[]> } | undefined;
+      expect(step?.derived, id).toBeDefined();
+      return step!.derived!;
+    };
+    const root = await mkdtemp(path.join(tmpdir(), "show-"));
+    expect(await derivedOf("tts-generate")(root)).toEqual(["Production/s02e01/audio/segments", "Production/s02e01/audio/manifest.json"]);
+    expect(await derivedOf("audio-mix")(root)).toEqual(["Production/s02e01/audio/HarborLight S02E01.wav"]);
+    for (const id of ["image-sheet", "image-sheet-final"]) {
+      expect(await derivedOf(id)(root)).toEqual(["Production/s02e01/images/IMAGE-SHEET.md"]);
+    }
+    // The renderers read the shot list: a generated shot's PNG is listed, a showrunner-made one
+    // is not, and no shot list at all answers nothing rather than failing the return.
+    for (const id of ["nano-banana-generate", "image-regenerate-1", "image-regenerate-2"]) {
+      expect(await derivedOf(id)(root), `${id} with no shot list`).toEqual([]);
+    }
+    await mkdir(path.join(root, "Production/s02e01/images"), { recursive: true });
+    await writeFile(path.join(root, "Production/s02e01/images/prompts.json"), JSON.stringify({
+      shots: [
+        { id: "s1-establishing", brief: "the deck" },
+        { id: "s2-establishing", source: "showrunner", brief: "Ryan's own" },
+        { id: "s3-establishing", source: "engine", brief: "the hold" },
+        // The shot list is agent-written and this list feeds a recursive delete: an id that is a
+        // path rather than a name names no file here, so a corrupt list cannot reach outside the
+        // images directory and cannot block the return (goBack's fence would refuse it whole).
+        { id: "../../../Canon/style-guide", brief: "an escape attempt" },
+        { id: "evil\\..\\up", brief: "an escape attempt, Windows-style" },
+        { id: "..", brief: "the parent itself" },
+      ],
+    }));
+    expect(await derivedOf("nano-banana-generate")(root)).toEqual([
+      "Production/s02e01/images/s1-establishing.png",
+      "Production/s02e01/images/s3-establishing.png",
+    ]);
+  });
+
   it("the image stage is lint, render, audit loop, sheet, one gate, guard", () => {
     // Spec 2026-11-04 §4's table as declaration order: the fifteen steps from the visual director
     // to the final sheet. The console's run view and its gate handlers name these ids, so the

@@ -847,15 +847,24 @@ export function engineDrift(started: string | undefined, now: string | undefined
 }
 
 /** The preview the Gate page fetches before a "go back" is clicked (spec 2026-12-09 §5.1): the
- *  server's `GET …/go-back?to=` answer, or null while it is still loading. */
-export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[]; agents: string[] } | { ok: false; error: string } | null;
+ *  server's `GET …/go-back?to=` answer, or null while it is still loading. `sweeps` names the
+ *  reset steps whose generated files the return deletes (spec 2026-12-11 §3.3); absent from a
+ *  preview served by a console older than that spec, which the page reads as none. */
+export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[]; agents: string[]; sweeps?: string[] } | { ok: false; error: string } | null;
+
+/** The three renderer steps, named here so the preview can say that a sweep through them spares
+ *  the shots the showrunner made himself (spec 2026-12-11 §4.2). Exported for the test that ties
+ *  these ids to the engine's episode pipeline: a renamed renderer must fail a test, not silently
+ *  drop the "shots you made yourself are kept" line. */
+export const RENDERERS = new Set(["nano-banana-generate", "image-regenerate-1", "image-regenerate-2"]);
 
 /** The warnings the Gate page prints under the preview's "these run again" line (spec 2026-12-09
- *  §5.1), one sentence per entry, or none. The first names the reset agent steps: an agent step is
- *  never served from cache, so each one reruns even when the showrunner edited nothing. The second
- *  appears when the return crosses `casting-gate`: `tts-script` rebuilds the speech manifest from
- *  the cast index, so a guest take picked at the casting gate that differs from the index's voice
- *  is lost (the controller's ruling of 2026-12-09 discloses this and leaves the fix to Plan L2). */
+ *  §5.1, amended by spec 2026-12-11 §4.2), one sentence per entry, or none. The first names the
+ *  reset agent steps: an agent step is never served from cache, so each one reruns even when the
+ *  showrunner edited nothing. The second appears when the return crosses `casting-gate`: the picks
+ *  ride the recorded answer and come back as the re-asked gate's default. The third names the
+ *  sweep — the steps whose generated files the return deletes — with the audio put plainly when
+ *  the audio steps are in it, and the fourth says a shot the showrunner made himself is kept. */
 export function goBackPreviewLines(preview: GoBackPreview): string[] {
   if (preview === null || !preview.ok) return [];
   const lines: string[] = [];
@@ -863,7 +872,20 @@ export function goBackPreviewLines(preview: GoBackPreview): string[] {
     lines.push(`these agent steps run again whether or not you edited anything, because agent steps are never served from cache: ${preview.agents.join(", ")}`);
   }
   if (preview.crossedGates.includes("casting-gate")) {
-    lines.push("the speech manifest is rebuilt from the cast index, so a guest take picked at the casting gate that differs from the index's voice is recast from the index");
+    lines.push("your casting picks are carried to the re-asked casting gate as the default");
+  }
+  const sweeps = preview.sweeps ?? [];
+  if (sweeps.length > 0) {
+    // The audio clause names only what this sweep deletes: a return that sweeps the mix alone
+    // must not claim every TTS segment, or the showrunner expects a resynthesis cost the click
+    // does not incur.
+    const audioParts = [
+      ...(sweeps.includes("tts-generate") ? ["every TTS segment"] : []),
+      ...(sweeps.includes("audio-mix") ? ["the mix"] : []),
+    ];
+    const audio = audioParts.length > 0 ? ` — for the audio stage that is ${audioParts.join(" and ")}` : "";
+    lines.push(`the generated files of ${sweeps.join(", ")} are deleted and remade${audio}`);
+    if (sweeps.some((id) => RENDERERS.has(id))) lines.push("shots you made yourself are kept");
   }
   return lines;
 }

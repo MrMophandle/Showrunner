@@ -108,6 +108,25 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
   const prompts = `${prod}/images/prompts.json`;
   const imageSheet = `${prod}/images/IMAGE-SHEET.md`;
   const timeline = `${prod}/video/timeline.json`;
+  /** The generated shots' PNGs — every listed shot except one the showrunner made himself, whose
+   *  file is his decision and is never swept (spec 2026-12-11 §3.4, Ryan's ruling of 2026-12-11).
+   *  An unreadable or absent shot list answers nothing: a stage that never ran has nothing to
+   *  sweep, and a return must not fail over it. */
+  const generatedShotFiles = async (showRoot: string): Promise<string[]> => {
+    let doc: unknown;
+    try { doc = JSON.parse(await readFile(path.join(showRoot, prompts), "utf8")); } catch { return []; }
+    const shots = typeof doc === "object" && doc !== null && Array.isArray((doc as Record<string, unknown>)["shots"])
+      ? ((doc as Record<string, unknown>)["shots"] as unknown[]) : [];
+    return shots
+      .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+      .filter((s) => s["source"] !== "showrunner" && typeof s["id"] === "string")
+      // The id names one file in the images directory and nothing else. The shot list is
+      // agent-written and this list feeds a recursive delete, so an id carrying a path separator
+      // or a `..` names no file here — `goBack`'s own fence would refuse the whole return over
+      // it, and a corrupt id must not block the showrunner's way back.
+      .filter((s) => /^[^/\\]+$/.test(String(s["id"])) && String(s["id"]) !== ".." && String(s["id"]) !== ".")
+      .map((s) => `${prod}/images/${String(s["id"])}.png`);
+  };
   const video = `${prod}/video/${videoFilename}`;
   const mastered = `${prod}/video/episode-mastered.mp4`;
   const runsDir = `${prod}/runs`;
@@ -349,11 +368,18 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       onReject: fixAgent("casting-gate-fix", "casting-gate.reject.md", "medium", ["Read", "Edit", "Write", "Glob", "Grep"], [ttsScript]),
       rerunOnReject: ["validate-manifest"],
     },
-    { kind: "script", id: "tts-generate", dependsOn: ["casting-gate"], argv: py("tts-generate.py"), inputs: [ttsScript], outputs: [manifest], timeoutMs: 3 * HOUR },
+    {
+      // `derived` names what the sweep deletes on a return (spec 2026-12-11 §3.4): every segment
+      // and the manifest, so `tts-generate.py`'s skip-if-exists is scoped to resuming within one
+      // attempt and can never serve a segment rendered from before the return. No hand-made audio
+      // exists, so nothing is spared.
+      kind: "script", id: "tts-generate", dependsOn: ["casting-gate"], argv: py("tts-generate.py"), inputs: [ttsScript], outputs: [manifest], timeoutMs: 3 * HOUR,
+      derived: async () => [`${prod}/audio/segments`, manifest],
+    },
     { kind: "script", id: "truncation-qc", dependsOn: ["tts-generate"], argv: py("truncation-qc.py"), inputs: [ttsScript, manifest], outputs: [ttsScript, manifest], timeoutMs: 30 * MIN },
     { kind: "script", id: "pace-qc", dependsOn: ["truncation-qc"], argv: py("pace-qc.py"), inputs: [ttsScript, manifest], outputs: [ttsScript, manifest], timeoutMs: HOUR },
     { kind: "script", id: "breath-qc", dependsOn: ["pace-qc"], argv: py("breath-qc.py"), inputs: [ttsScript, manifest], outputs: [ttsScript, manifest], timeoutMs: 10 * MIN },
-    { kind: "script", id: "audio-mix", dependsOn: ["breath-qc"], argv: py("audio-mix.py"), inputs: [manifest], outputs: [mix], timeoutMs: 10 * MIN },
+    { kind: "script", id: "audio-mix", dependsOn: ["breath-qc"], argv: py("audio-mix.py"), inputs: [manifest], outputs: [mix], timeoutMs: 10 * MIN, derived: async () => [mix] },
     {
       kind: "gate", id: "audio-gate", dependsOn: ["audio-mix"], messageFile: "audio-gate.gate.md", maxAttempts: 5,
       purpose: "The episode is synthesised and mixed. Listen end to end. Approve to go on to the images; reject with notes naming the lines or voices to resynthesise.",
@@ -398,14 +424,17 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
     // The three renderer steps opt out of the step cache (spec 2026-11-04 §4): the renderer skips
     // a shot whose PNG is on disk, and the PNGs are declared as nobody's outputs, so a cached
     // completion on an unchanged shot list would leave a PNG the audit deleted unrendered.
-    { kind: "script", id: "nano-banana-generate", dependsOn: ["shot-list-check-final"], argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR },
+    // The renderers' `derived` is the generated PNGs only (`generatedShotFiles`): a shot the
+    // showrunner made himself survives a return untouched and remains an option (spec 2026-12-11
+    // §2 item 4, his ruling of 2026-12-11).
+    { kind: "script", id: "nano-banana-generate", dependsOn: ["shot-list-check-final"], argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR, derived: generatedShotFiles },
     imageAudit(1, ["nano-banana-generate"]),
     // Each re-roll is a paid call, and the renderer skips a shot whose PNG is on disk, so a
     // regenerate step renders exactly the shots whose PNGs the audit deleted. Two re-roll rounds
     // is the cap, which spec 2026-11-04 §4 keeps unchanged.
-    { kind: "script", id: "image-regenerate-1", dependsOn: ["image-audit-1"], when: auditFailed(1), argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR },
+    { kind: "script", id: "image-regenerate-1", dependsOn: ["image-audit-1"], when: auditFailed(1), argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR, derived: generatedShotFiles },
     imageAudit(2, ["image-regenerate-1"], auditFailed(1)),
-    { kind: "script", id: "image-regenerate-2", dependsOn: ["image-audit-2"], when: auditFailed(2), argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR },
+    { kind: "script", id: "image-regenerate-2", dependsOn: ["image-audit-2"], when: auditFailed(2), argv: py("nano-banana-generate.py"), inputs: [prompts, castIndex], cache: "never", timeoutMs: 3 * HOUR, derived: generatedShotFiles },
     imageAudit(3, ["image-regenerate-2"], auditFailed(2)),
     {
       kind: "guard", id: "image-audit-verdict", dependsOn: ["image-audit-3"],
@@ -417,7 +446,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
           : { pass: false, message: `images still failing after 3 audits: ${summary} — resume the run and reset image-audit-1 to start the audit again, or fix the named shots by hand` };
       },
     },
-    { kind: "script", id: "image-sheet", dependsOn: ["image-audit-verdict"], argv: py("image-sheet.py"), inputs: [prompts], outputs: [imageSheet], timeoutMs: MIN },
+    { kind: "script", id: "image-sheet", dependsOn: ["image-audit-verdict"], argv: py("image-sheet.py"), inputs: [prompts], outputs: [imageSheet], timeoutMs: MIN, derived: async () => [imageSheet] },
     {
       // The one image gate (§4.1). A rejection note names shots: the fix agent folds a note into
       // that shot's brief and deletes its PNG, adds a character shot the showrunner asked for, or
@@ -441,7 +470,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
     // (spec 2026-10-31 §1.2b): a character folder holds a sheet, one reference and at most three
     // gallery images, the gallery is a list in the cast index rather than whatever the step had
     // dropped on disk, and the step was the thing that grew the folders past the cap.
-    { kind: "script", id: "image-sheet-final", dependsOn: ["showrunner-images"], argv: py("image-sheet.py"), inputs: [prompts], outputs: [imageSheet], timeoutMs: MIN },
+    { kind: "script", id: "image-sheet-final", dependsOn: ["showrunner-images"], argv: py("image-sheet.py"), inputs: [prompts], outputs: [imageSheet], timeoutMs: MIN, derived: async () => [imageSheet] },
     commit("assets-commit", ["audio-gate", "image-sheet-final"], `${episodeId}: assets — manifest, shot list, image sheet, casting pile (assets phase)`,
       [ttsScript, prompts, imageSheet, castingPileDir, castIndex, runsDir]),
 

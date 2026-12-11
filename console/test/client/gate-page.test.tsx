@@ -185,7 +185,7 @@ const disk = { script: SCRIPT_LINE };
  *  GET and the same `{runId, pid}` shape to its POST. */
 /** The go-back preview the GET route answers for any target: what a return to `script-gate` from
  *  a later gate would redo on the real pipeline. */
-const GO_BACK_PREVIEW = { ok: true, reset: ["publish-copy", "tts-script"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"] };
+const GO_BACK_PREVIEW = { ok: true, reset: ["publish-copy", "tts-script"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"], sweeps: ["tts-generate", "audio-mix"] };
 
 function stubFetch(view: GateView) {
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -507,7 +507,9 @@ describe("going back from the gate", () => {
     fireEvent.change(screen.getByLabelText("to"), { target: { value: "script-gate" } });
     await screen.findByText(/these run again: publish-copy, tts-script/);
     expect(screen.getByText(/agent steps are never served from cache: publish-copy, tts-script/)).toBeInTheDocument();
-    expect(screen.getByText(/recast from the index/)).toBeInTheDocument();
+    expect(screen.getByText(/your casting picks are carried to the re-asked casting gate as the default/)).toBeInTheDocument();
+    expect(screen.getByText(/the generated files of tts-generate, audio-mix are deleted and remade — for the audio stage that is every TTS segment and the mix/)).toBeInTheDocument();
+    expect(screen.getByText(/asked again on the way forward, each with your earlier answer shown: casting-gate/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("notes"), { target: { value: "Maeve's line in scene two reads wrong aloud" } });
     fireEvent.click(screen.getByRole("button", { name: "go back to script-gate" }));
     await waitFor(() => { expect(postedBody(fetchMock)).not.toBeUndefined(); });
@@ -576,6 +578,30 @@ describe("the casting gate's choice", () => {
     expect((radios[1] as HTMLInputElement).checked).toBe(false);
     // `pim.txt` is a transcript and not a take: it is under both takes and is neither of them.
     expect(await screen.findAllByText(PIM_TRANSCRIPT)).toHaveLength(2);
+  });
+
+  it("preselects the prior pick over the manifest's take, so a re-asked gate is one click of approve", async () => {
+    // Spec 2026-12-11 §4.2: after a return, tts-script rebuilt the manifest and its casting is
+    // the default again (`pim-1.wav`); `prior` is what the showrunner chose at the last approval
+    // and is what arrives selected.
+    mount(castingView({
+      casting: { dir: REFS_PATH, guests: [{ name: "Pim", slug: "pim", current: `${REFS_PATH}/pim-1.wav`, prior: `${REFS_PATH}/pim-2.wav` }] },
+    }));
+    const pim = await screen.findByRole("group", { name: /Pim/ });
+    const radios = within(pim).getAllByRole("radio") as HTMLInputElement[];
+    expect(radios.filter((r) => r.checked).map((r) => r.value)).toEqual([`${REFS_PATH}/pim-2.wav`]);
+  });
+
+  it("names a prior pick whose take is gone instead of selecting anything for it", async () => {
+    mount(castingView({
+      casting: { dir: REFS_PATH, guests: [{ name: "Pim", slug: "pim", current: `${REFS_PATH}/pim-1.wav`, prior: `${REFS_PATH}/pim-9.wav` }] },
+    }));
+    const pim = await screen.findByRole("group", { name: /Pim/ });
+    expect(within(pim).getByText("your earlier pick, pim-9.wav, is no longer among the takes")).toBeInTheDocument();
+    // `prior` outranks the manifest's take for the default, so a gone prior leaves every radio
+    // unchecked rather than falling back to a take the showrunner decided against.
+    const radios = within(pim).getAllByRole("radio") as HTMLInputElement[];
+    expect(radios.filter((r) => r.checked)).toEqual([]);
   });
 
   it("sends the picks with Approve", async () => {
