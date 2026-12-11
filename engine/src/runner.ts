@@ -160,7 +160,10 @@ export type GoBackPlan = { ok: true; reset: StepId[]; crossedGates: StepId[]; ag
  *  `gate_answered` and `gate_returned`, plus every `gate_returned` whose `payload.to` names the gate
  *  with `revise` not true: an as-is return reopens its target, so the target's earlier approval no
  *  longer stands. A revise return is followed by a `gate_answered` on its target, which the scan
- *  finds on its own. The log is append-only, so array position is the authoritative order. */
+ *  finds on its own. A `gate_returned` whose `payload.crossedGates` lists the gate also counts
+ *  (spec 2026-12-11 §3.2): a crossed gate is re-asked on the way forward, revise or not, so its
+ *  earlier approval no longer stands either. The log is append-only, so array position is the
+ *  authoritative order. */
 export function lastGateEventAt(events: Event[], stepId: StepId): number {
   let at = -1;
   for (let i = 0; i < events.length; i++) {
@@ -168,7 +171,8 @@ export function lastGateEventAt(events: Event[], stepId: StepId): number {
     if (!e) continue;
     const own = e.stepId === stepId && (e.kind === "gate_opened" || e.kind === "gate_answered" || e.kind === "gate_returned");
     const target = e.kind === "gate_returned" && e.payload["to"] === stepId && e.payload["revise"] !== true;
-    if (own || target) at = i;
+    const crossed = e.kind === "gate_returned" && Array.isArray(e.payload["crossedGates"]) && (e.payload["crossedGates"] as unknown[]).includes(stepId);
+    if (own || target || crossed) at = i;
   }
   return at;
 }
@@ -244,7 +248,9 @@ export async function goBack(
   for (const id of plan.reset) await log.append({ runId, stepId: id, kind: "step_reset", payload: { by: `goback:${from}` } });
   await log.append({
     runId, stepId: from, kind: "gate_returned",
-    payload: { to, notes: answer.notes, by: answer.by, revise: answer.revise, attempt: state.openGate.attempt },
+    // `crossedGates` rides the event (spec 2026-12-11 §3.1) so deriveRunState can re-ask those
+    // gates without knowing the pipeline. A log written before the key replays as it was recorded.
+    payload: { to, notes: answer.notes, by: answer.by, revise: answer.revise, attempt: state.openGate.attempt, crossedGates: plan.crossedGates },
   });
   if (answer.revise) {
     let lastAnswer: Event | undefined;
@@ -716,6 +722,20 @@ async function runGateStep(
   if (typeof returned === "object" && returned !== null) {
     const r = returned as Record<string, unknown>;
     message = `Returned here from ${String(r["from"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n\n${message}`;
+  }
+  // A gate a return crossed says it is a re-ask first, and names the previous approval so an
+  // unchanged decision is one read and one click (spec 2026-12-11 §3.2). The record lives under
+  // `<id>:reasked` until the gate is answered; absent on every other open.
+  const reasked = ctx.results[`${step.id}:reasked`];
+  if (typeof reasked === "object" && reasked !== null) {
+    const r = reasked as Record<string, unknown>;
+    let prior: Event | undefined;
+    for (const e of events) {
+      if (e.stepId === step.id && e.kind === "gate_answered" && e.payload["approved"] === true) prior = e;
+    }
+    const approvedAt = prior === undefined ? "" : ` (attempt ${String(prior.payload["attempt"] ?? "?")})`;
+    message = `Asked again on the way forward, after the return from ${String(r["from"] ?? "?")} to ${String(r["to"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n`
+      + `You approved this gate before the return${approvedAt}. Approve it again to continue, or answer differently if the redone work changed your mind.\n\n${message}`;
   }
   await emit("gate_opened", { attempt, message });
   return { kind: "waiting", gate: { stepId: step.id, attempt, message, openedAt: new Date().toISOString() } };

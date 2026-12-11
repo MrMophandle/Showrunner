@@ -150,8 +150,10 @@ export function deriveRunState(events: Event[]): RunState {
         break;
       case "gate_answered":
         if (id) {
-          // An answer of any kind settles a return that reopened this gate (§3.4).
+          // An answer of any kind settles a return that reopened this gate (§3.4), and equally a
+          // re-ask of a gate a return crossed (spec 2026-12-11 §3.2).
           delete s.results[`${id}:returned`];
+          delete s.results[`${id}:reasked`];
           if (s.openGate?.stepId === id) delete s.openGate;
           if (e.payload["approved"] === true) {
             s.steps[id] = "completed";
@@ -194,6 +196,17 @@ export function deriveRunState(events: Event[]): RunState {
           if (to !== undefined) {
             if (e.payload["revise"] !== true) { delete s.steps[to]; delete s.results[to]; }
             s.results[`${to}:returned`] = { from: id, notes: String(e.payload["notes"] ?? ""), by: String(e.payload["by"] ?? "") };
+          }
+          // The gates the return crossed are re-asked on the way forward, each with the
+          // showrunner's previous answer as the default (spec 2026-12-11 §3.2). The event carries
+          // the list so this pass stays pipeline-free; a log written before the key exists
+          // replays as it was recorded, crossed approvals standing.
+          const crossed = Array.isArray(e.payload["crossedGates"]) ? e.payload["crossedGates"] : [];
+          for (const g of crossed) {
+            if (typeof g !== "string") continue;
+            delete s.steps[g];
+            delete s.results[g];
+            s.results[`${g}:reasked`] = { from: id, to, notes: String(e.payload["notes"] ?? ""), by: String(e.payload["by"] ?? "") };
           }
         }
         break;

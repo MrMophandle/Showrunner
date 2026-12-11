@@ -407,7 +407,7 @@ describe("goBack", () => {
     return { pipeline, log, ctx, executors, calls };
   }
 
-  it("as is: resets the work downstream of the target, keeps the crossed gate, reopens the target at once with the notes, and later reopens the gate it left as the next attempt", async () => {
+  it("as is: resets the work downstream of the target, reopens the target at once with the notes, re-asks the crossed gate with the previous answer named, and later reopens the gate it left as the next attempt", async () => {
     const { pipeline, log, ctx, executors, calls } = await goBackSetup();
     const result = await goBack(pipeline, log, "r1", "g3", "g", { notes: "scene two reads wrong aloud", by: "t", revise: false, expectedAttempt: 1 });
     expect(result).toEqual({ reset: ["after", "last"], crossedGates: ["g2"], agents: [] });
@@ -415,7 +415,7 @@ describe("goBack", () => {
     expect(events.filter((e) => e.kind === "step_reset").map((e) => [e.stepId, e.payload["by"]])).toEqual([["after", "goback:g3"], ["last", "goback:g3"]]);
     const returned = events.filter((e) => e.kind === "gate_returned");
     expect(returned).toHaveLength(1);
-    expect(returned[0]).toMatchObject({ stepId: "g3", payload: { to: "g", notes: "scene two reads wrong aloud", by: "t", revise: false, attempt: 1 } });
+    expect(returned[0]).toMatchObject({ stepId: "g3", payload: { to: "g", notes: "scene two reads wrong aloud", by: "t", revise: false, attempt: 1, crossedGates: ["g2"] } });
     expect(events.filter((e) => e.kind === "gate_answered" && e.stepId === "g")).toHaveLength(1);
     expect(events.some((e) => e.kind === "step_reset" && (e.stepId === "g" || e.stepId === "g2" || e.stepId === "g3"))).toBe(false);
 
@@ -425,11 +425,34 @@ describe("goBack", () => {
     expect(r.gate.message).toBe("Returned here from g3 by t: scene two reads wrong aloud\n\nok?");
     expect(calls).toEqual(["make", "after", "last"]); // no fix agent, nothing re-run yet
 
+    // The crossed gate is re-asked on the way forward (spec 2026-12-11 §2), with the previous
+    // answer named so an unchanged decision is one click.
     await answerGate(log, "r1", "g", { approved: true, by: "t", expectedAttempt: 2 });
     const r2 = await run({ pipeline, ctx, log, executors });
-    expect(r2).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2, message: "ok3?" } });
+    expect(r2).toMatchObject({ status: "waiting", gate: { stepId: "g2", attempt: 2 } });
+    if (r2.status !== "waiting") return;
+    expect(r2.gate.message).toBe(
+      "Asked again on the way forward, after the return from g3 to g by t: scene two reads wrong aloud\n"
+      + "You approved this gate before the return (attempt 1). Approve it again to continue, or answer differently if the redone work changed your mind.\n\nok2?");
+    expect(calls).toEqual(["make", "after", "last", "after"]);
+
+    await answerGate(log, "r1", "g2", { approved: true, by: "t", expectedAttempt: 2 });
+    const r3 = await run({ pipeline, ctx, log, executors });
+    expect(r3).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2, message: "ok3?" } });
     expect(calls).toEqual(["make", "after", "last", "after", "last"]);
-    // g2 was walked past on its approval: opened once in the whole log.
+    expect((await log.read()).filter((e) => e.kind === "gate_opened" && e.stepId === "g2")).toHaveLength(2);
+    // Answering the re-asked gate settles its record, as answering the target settles `:returned`.
+    expect(deriveRunState(await log.read()).results["g2:reasked"]).toBeUndefined();
+  });
+
+  it("replays a return recorded before crossedGates existed as it was recorded: the crossed gate keeps its approval and is walked past", async () => {
+    const { pipeline, log, ctx, executors } = await goBackSetup();
+    // A log the 2026-12-09 engine wrote: the resets and a gate_returned with no crossedGates key.
+    for (const id of ["after", "last"]) await log.append({ runId: "r1", stepId: id, kind: "step_reset", payload: { by: "goback:g3" } });
+    await log.append({ runId: "r1", stepId: "g3", kind: "gate_returned", payload: { to: "g", notes: "old", by: "t", revise: false, attempt: 1 } });
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
+    await answerGate(log, "r1", "g", { approved: true, by: "t" });
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2 } });
     expect((await log.read()).filter((e) => e.kind === "gate_opened" && e.stepId === "g2")).toHaveLength(1);
   });
 
@@ -527,6 +550,9 @@ describe("goBack", () => {
     await goBack(pipeline, log, "r1", "g3", "g", { notes: "back", by: "t", revise: false });
     expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
     await answerGate(log, "r1", "g", { approved: true, by: "t" });
+    // The crossed gate is re-asked on the way forward; its re-approval costs nothing toward any cap.
+    expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g2", attempt: 2 } });
+    await answerGate(log, "r1", "g2", { approved: true, by: "t" });
     expect(await run({ pipeline, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2 } });
 
     await answerGate(log, "r1", "g3", { approved: false, notes: "first", by: "t" });

@@ -134,7 +134,7 @@ describe("readiness after a return", () => {
     ]);
   });
 
-  it("after an as-is return from g3 to g crosses g2, a2 waits for mix to rerun instead of joining a1's batch", async () => {
+  it("after an as-is return from g3 to g, the pass stops at the re-asked g2 once mix has rerun, and a2 runs only after g2's re-approval", async () => {
     const { opts, log, calls, pipeline } = await readinessSetup();
     await run(opts);
     await answerGate(log, "r1", "g", { approved: true, by: "t" });
@@ -145,6 +145,14 @@ describe("readiness after a return", () => {
     expect(await run(opts)).toMatchObject({ status: "waiting", gate: { stepId: "g", attempt: 2 } });
     await answerGate(log, "r1", "g", { approved: true, by: "t" });
     calls.length = 0;
+    // The crossed gate is re-asked on the way forward (spec 2026-12-11 §2), and only after the
+    // redone mix reaches it: a2 never joins a1's batch ahead of the work it depends on.
+    expect(await run(opts)).toMatchObject({ status: "waiting", gate: { stepId: "g2", attempt: 2 } });
+    expect(calls).toEqual([
+      "a1:start", "b1:start", "a1:end", "b1:end",
+      "mix:start", "mix:end",
+    ]);
+    await answerGate(log, "r1", "g2", { approved: true, by: "t" });
     expect(await run(opts)).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 2 } });
     expect(calls).toEqual([
       "a1:start", "b1:start", "a1:end", "b1:end",
