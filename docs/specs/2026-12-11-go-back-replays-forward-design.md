@@ -174,8 +174,10 @@ Plan L2's "write the pick durably at approval"; the index write remains Plan L2'
 - **The go-back route** passes `ctx.showRoot` to `goBack` and returns the plan's `sweeps` beside
   `reset`, `crossedGates` and `agents`. The preview route returns `sweeps` the same way.
 - **`CastingGuest`** (`console/shared/types.ts`) gains `prior?: string`: the take this guest was
-  cast to in this run's last approved casting answer, present only when that take is still among
-  the listed candidates. `castingOf`/`gateView` fill it from the run's events.
+  cast to in this run's last approved casting answer, verbatim and even when that take no longer
+  exists — the page owns the directory listing, so the page decides between pre-selecting the
+  take and naming it as gone (§4.2), and it can only name a path it was given.
+  `castingOf`/`gateView` fill it from the run's events.
 
 ### 4.2 The Gate page
 

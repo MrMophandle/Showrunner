@@ -76,11 +76,12 @@ describe("picks on the casting gate's answer", () => {
     store.close();
   });
 
-  it("offers the last approved answer's pick as `prior` while its take is on disk, and withholds a gone take", async () => {
+  it("hands the last approved answer's pick to the view as `prior`, verbatim, gone take or not", async () => {
     // Spec 2026-12-11 §4.1: the casting gate reopened after an approval — a rejection round or a
-    // re-ask after a return — pre-selects the showrunner's earlier pick, read from the recorded
-    // answer. Pim's pick (`pim-2.wav`) exists and is offered; Maeve's names a take that is not on
-    // disk and no default is offered for her.
+    // re-ask after a return — gets the showrunner's earlier pick from the recorded answer. It is
+    // sent even when the take no longer exists (Maeve's here), because the page must name a gone
+    // pick rather than silently select nothing; whether to pre-select is decided against the
+    // directory listing the page draws.
     const { app, ctx, store } = await parkedAtCasting();
     void app;
     await seedRun(path.join(ctx.showRoot), "s02e01", "r2", [
@@ -95,7 +96,8 @@ describe("picks on the casting gate's answer", () => {
     const view = await gateView(ctx, store, "s02e01", "r2");
     const guests = view?.casting?.guests ?? [];
     expect(guests.find((g) => g.name === "Pim")?.prior).toBe(`${REFS}/pim-2.wav`);
-    expect("prior" in (guests.find((g) => g.name === "Maeve") ?? {})).toBe(false);
+    expect(guests.find((g) => g.name === "Maeve")?.prior).toBe(`${REFS}/maeve-9.wav`);
+    expect("prior" in (guests.find((g) => g.name === "narrator") ?? { })).toBe(false);
     store.close();
   });
 

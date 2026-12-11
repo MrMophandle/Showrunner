@@ -208,14 +208,11 @@ export async function castingOf(ctx: ShowContext, episodeId: string, events: Eve
     if (typeof entry !== "object" || entry === null) continue;
     const e = entry as { ref?: unknown; guest?: unknown };
     if (e.guest !== true || typeof e.ref !== "string") continue;
-    // A prior pick is offered as the default only while its take is still on disk: a take swept
-    // or renamed since the answer is not a choice, and the page says so instead of selecting it.
-    let prior: string | undefined;
+    // The prior pick is handed over verbatim, gone or not: whether it is still among the listed
+    // takes is the page's question, answered against the directory listing the page draws — and a
+    // pick whose take is gone is exactly what the page must name rather than silently select.
     const picked = picks[name];
-    if (typeof picked === "string") {
-      try { if ((await stat(path.join(ctx.showRoot, picked))).isFile()) prior = picked; } catch { /* gone: no default */ }
-    }
-    guests.push({ name, slug: slugName(name), current: e.ref, ...(prior !== undefined ? { prior } : {}) });
+    guests.push({ name, slug: slugName(name), current: e.ref, ...(typeof picked === "string" ? { prior: picked } : {}) });
   }
   if (guests.length === 0) return undefined;
   return { dir: guestRefsDirOf(ctx.show, episodeId), guests };

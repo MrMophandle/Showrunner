@@ -221,7 +221,13 @@ function AudioArtifact({ artifact, casting, picks, onPick }: {
     const guests = casting.guests;
     for (const guest of guests) {
       const own = takesIn(entries).filter((e) => guestForTake(e.name, guests) === guest);
-      const cast = own.find((e) => `${artifact.path}/${e.name}` === guest.current);
+      // The pick recorded on the last approved answer outranks the manifest's casting
+      // (spec 2026-12-11 §4.2): on a re-asked casting gate the manifest has been rebuilt and
+      // carries defaults, while `prior` is what the showrunner chose. Either is pre-selected only
+      // when its take is among the listed candidates — selecting a path the page cannot show
+      // would invent a choice nobody can hear.
+      const wanted = guest.prior ?? guest.current;
+      const cast = own.find((e) => `${artifact.path}/${e.name}` === wanted);
       if (cast !== undefined) onPick(guest.name, `${artifact.path}/${cast.name}`, true);
     }
   }, [artifact.path, casting, listing.data, onPick]);
@@ -266,9 +272,13 @@ function AudioArtifact({ artifact, casting, picks, onPick }: {
         // unchecked and says so, because checking the first take instead would invent a choice
         // nobody made and Approve would then carry it.
         const cast = own.some((e) => `${artifact.path}/${e.name}` === guest.current);
+        // A prior pick whose take is gone from the listing is named, never silently dropped: the
+        // showrunner chose it once, and an unselected group needs the reason on the page.
+        const priorGone = guest.prior !== undefined && !own.some((e) => `${artifact.path}/${e.name}` === guest.prior);
         return (
           <fieldset className="cast-guest" key={guest.name}>
             <legend>{guest.name}</legend>
+            {priorGone && <p className="quiet">your earlier pick, {basename(guest.prior ?? "")}, is no longer among the takes</p>}
             {!cast && <p className="quiet">the manifest casts {basename(guest.current)}, which is not in this directory</p>}
             {own.length === 0 && <p className="quiet">no take in this directory is named for {guest.name}</p>}
             {own.map((entry) => {
@@ -735,7 +745,7 @@ export function Gate() {
             <div className="go-back">
               <h3>go back</h3>
               <p className="quiet">
-                Close this gate without answering it and reopen an earlier one. The steps between run again; the gates between keep their approvals.
+                Close this gate without answering it and reopen an earlier one. The steps between run again, and the gates between are asked again on the way forward, each with your earlier answer shown.
               </p>
               <label htmlFor="go-back-to">to</label>
               <select id="go-back-to" value={goBackTo} disabled={busy !== null || gone !== null} onChange={(e) => { setGoBackTo(e.target.value); }}>
@@ -752,7 +762,7 @@ export function Gate() {
               {preview !== null && preview.ok && (
                 <p className="quiet go-back-preview">
                   these run again: {preview.reset.length === 0 ? "nothing — none of them has run" : preview.reset.join(", ")}
-                  {preview.crossedGates.length > 0 && <>. these gates keep their approvals and are not re-asked: {preview.crossedGates.join(", ")}</>}
+                  {preview.crossedGates.length > 0 && <>. these gates are asked again on the way forward, each with your earlier answer shown: {preview.crossedGates.join(", ")}</>}
                 </p>
               )}
               {goBackPreviewLines(preview).map((line) => <p key={line} className="quiet">{line}</p>)}

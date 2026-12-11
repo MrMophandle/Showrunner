@@ -516,10 +516,10 @@ export interface FileWritten { path: string; hash: string; bytes: number }
  *  `warden-1.wav`, which a rule that kept the article would find in neither place. */
 export interface CastingGuest {
   name: string; slug: string; current: string;
-  /** The take the showrunner picked in this run's last approved casting answer, show-relative —
-   *  the page pre-selects it so an unchanged casting is one click of approve (spec 2026-12-11
-   *  §4.1). Present only while that take still exists on disk: a take swept or renamed since the
-   *  answer is not offered, and the page says the earlier pick is gone instead of selecting it. */
+  /** The take the showrunner picked in this run's last approved casting answer, show-relative and
+   *  verbatim (spec 2026-12-11 §4.1). The page pre-selects it while it is among the listed takes,
+   *  so an unchanged casting is one click of approve; a pick whose take is gone is named as gone
+   *  rather than selected, which is why it is sent even then. */
   prior?: string;
 }
 
