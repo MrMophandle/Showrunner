@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { run, answerGate, withdrawApproval, goBack, planGoBack } from "../src/runner.js";
@@ -448,7 +448,7 @@ describe("goBack", () => {
     expect(r2).toMatchObject({ status: "waiting", gate: { stepId: "g2", attempt: 2 } });
     if (r2.status !== "waiting") return;
     expect(r2.gate.message).toBe(
-      "Asked again on the way forward, after the return from g3 to g by t: scene two reads wrong aloud\n"
+      "This gate is asked again on the way forward, after the return from g3 to g by t: scene two reads wrong aloud\n"
       + "You approved this gate before the return (attempt 1). Approve it again to continue, or answer differently if the redone work changed your mind.\n\nok2?");
     expect(calls).toEqual(["make", "after", "last", "after"]);
 
@@ -608,6 +608,27 @@ describe("goBack", () => {
     await expect(goBack(throwing, log2, "r1", "g3", "g", { notes: "n", by: "t", revise: false }, ctx2.showRoot)).rejects.toThrow(/cannot list/);
     expect((await log2.read()).length).toBe(before);
     expect(await run({ pipeline: throwing, ctx: ctx2, log: log2, executors: executors2 })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 1 } });
+  });
+
+  it("the sweep's fence: a derived path that escapes the show root aborts the return with nothing deleted and nothing written", async () => {
+    // The derived list can be built from agent-written data and feeds a recursive forced delete,
+    // so a path resolving outside the show root is refused by name. The refusal comes before any
+    // deletion — the in-root sibling the same step declares must survive the aborted return.
+    const base = goBackPipeline();
+    const { log, ctx, executors } = await goBackSetup();
+    await writeFile(path.join(ctx.showRoot, "inside.txt"), "generated");
+    const outside = path.join(ctx.showRoot, "..", `outside-${path.basename(ctx.showRoot)}.txt`);
+    await writeFile(outside, "not yours");
+    const escaping: Pipeline = { name: "p", steps: base.steps.map((s) => s.id === "after"
+      ? { ...s, derived: async () => ["inside.txt", `../${path.basename(outside)}`] } : s) };
+    const before = (await log.read()).length;
+    await expect(goBack(escaping, log, "r1", "g3", "g", { notes: "n", by: "t", revise: false }, ctx.showRoot))
+      .rejects.toThrow(/escapes the show root and nothing was deleted/);
+    expect((await log.read()).length).toBe(before);
+    expect(await readFile(path.join(ctx.showRoot, "inside.txt"), "utf8")).toBe("generated");
+    expect(await readFile(outside, "utf8")).toBe("not yours");
+    await rm(outside, { force: true });
+    expect(await run({ pipeline: escaping, ctx, log, executors })).toMatchObject({ status: "waiting", gate: { stepId: "g3", attempt: 1 } });
   });
 
   it("planGoBack agrees with goBack and writes nothing", async () => {

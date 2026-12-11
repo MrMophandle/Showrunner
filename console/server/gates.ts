@@ -198,10 +198,12 @@ export async function castingOf(ctx: ShowContext, episodeId: string, events: Eve
   // click of approve.
   let picks: Record<string, unknown> = {};
   for (const e of events) {
-    if (e.kind === "gate_answered" && e.stepId === "casting-gate" && e.payload["approved"] === true
-      && typeof e.payload["picks"] === "object" && e.payload["picks"] !== null && !Array.isArray(e.payload["picks"])) {
-      picks = e.payload["picks"] as Record<string, unknown>;
-    }
+    if (e.kind !== "gate_answered" || e.stepId !== "casting-gate" || e.payload["approved"] !== true) continue;
+    // Every approved answer speaks, including one that carried no picks: approving with nothing
+    // selected is a decision too, and it supersedes an older answer's picks — otherwise a take the
+    // showrunner last decided against would come back pre-selected.
+    const p = e.payload["picks"];
+    picks = typeof p === "object" && p !== null && !Array.isArray(p) ? p as Record<string, unknown> : {};
   }
   const guests: CastingGuest[] = [];
   for (const [name, entry] of Object.entries(cast as Record<string, unknown>)) {

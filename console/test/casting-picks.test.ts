@@ -101,6 +101,29 @@ describe("picks on the casting gate's answer", () => {
     store.close();
   });
 
+  it("a later approval without picks supersedes an earlier answer's picks: no `prior` is offered", async () => {
+    // Approving with nothing selected is a decision too. An older answer's pick coming back as
+    // the default would pre-select a take the showrunner last decided against.
+    const { app, ctx, store } = await parkedAtCasting();
+    void app;
+    await seedRun(path.join(ctx.showRoot), "s02e01", "r3", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 1, message: "Approve casting-gate." } },
+      {
+        stepId: "casting-gate", kind: "gate_answered",
+        payload: { approved: true, attempt: 1, by: "console:test", picks: { Pim: `${REFS}/pim-2.wav` } },
+      },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 2, message: "Approve casting-gate." } },
+      { stepId: "casting-gate", kind: "gate_answered", payload: { approved: true, attempt: 2, by: "console:test" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 3, message: "Approve casting-gate." } },
+    ] as SeedEvent[]);
+    const view = await gateView(ctx, store, "s02e01", "r3");
+    const guests = view?.casting?.guests ?? [];
+    expect(guests.length).toBeGreaterThan(0);
+    expect(guests.every((g) => !("prior" in g))).toBe(true);
+    store.close();
+  });
+
   /** The order — write the manifest, then answer the gate — read through its one visible
    *  consequence: a pick the route accepts is **already on disk** when `answerGate` refuses the
    *  answer for a stale `expectedAttempt`. The gate stays open at the attempt it was open at, so

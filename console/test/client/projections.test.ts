@@ -4,7 +4,7 @@ import {
   STALL_MS, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
   iterationLabel, positionStep, progressLabel, quietRow, readOnlyLine, resetLabel, roundLabel,
   runSituation, safeHref, showLabel, showReadFailure, stageLabel, stallState, stalled, titleFor,
-  waitingNote, engineDrift, goBackReady, goBackPreviewLines } from "../../src/projections.js";
+  waitingNote, engineDrift, goBackReady, goBackPreviewLines, RENDERERS } from "../../src/projections.js";
 
 /** The client's pure helpers. Every one of them is a function of its arguments and a clock the
  *  caller passes in, which is the whole reason they live outside the components: a stall label
@@ -707,6 +707,36 @@ describe("goBackPreviewLines", () => {
       "the generated files of nano-banana-generate are deleted and remade",
       "shots you made yourself are kept",
     ]);
+  });
+  it("the audio clause names only what the sweep deletes: the mix alone does not claim the segments", () => {
+    expect(goBackPreviewLines({ ok: true, reset: ["audio-mix"], crossedGates: [], agents: [], sweeps: ["audio-mix"] })).toEqual([
+      "the generated files of audio-mix are deleted and remade — for the audio stage that is the mix",
+    ]);
+    expect(goBackPreviewLines({ ok: true, reset: ["tts-generate"], crossedGates: [], agents: [], sweeps: ["tts-generate"] })).toEqual([
+      "the generated files of tts-generate are deleted and remade — for the audio stage that is every TTS segment",
+    ]);
+  });
+  it("names exactly the engine pipeline's renderer steps, so a renamed renderer fails here and not silently on the page", async () => {
+    // RENDERERS is the console's copy of three engine step ids. The engine's own statement of
+    // which steps render shots is `cache: "never"` on a script step in the image stage — the rule
+    // the cache-opt-out test in engine/test/episode-pipeline.test.ts pins to the same three ids.
+    const { episodePipeline } = await import("@showrunner/engine");
+    const p = episodePipeline({
+      show: {
+        showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
+        models: { medium: "m", large: "l", writer: "w" }, airMap: { ep10: [1, 10] },
+        output: { nasRoot: "/tmp/no-such-nas", mixFilename: "{slug} S{season:02d}E{episode:02d}.wav", videoFilename: "episode.mp4" },
+        audio: { voiceRefsDir: "Production/voice-refs", voiceRegistry: "Canon/voice-registry.md" },
+        visual: { style: "Canon/visual-style.md", castingPileDir: "Canon/characters" },
+        video: { compositionId: "Episode" },
+        publish: { guide: "Canon/publishing-guide.md" },
+      },
+      episodeId: "s02e01", engineRoot: "/engine",
+    });
+    const renderers = p.steps
+      .filter((s) => s.kind === "script" && (s as { cache?: string }).cache === "never")
+      .map((s) => s.id).sort();
+    expect(renderers).toEqual([...RENDERERS].sort());
   });
   it("says nothing extra with no agent step, no crossed casting gate and no sweep — also for an old preview without the key, a refusal or a load", () => {
     expect(goBackPreviewLines({ ok: true, reset: ["audio-mix"], crossedGates: ["audio-gate"], agents: [], sweeps: [] })).toEqual([]);

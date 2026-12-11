@@ -189,6 +189,12 @@ describe("episodePipeline", () => {
         { id: "s1-establishing", brief: "the deck" },
         { id: "s2-establishing", source: "showrunner", brief: "Ryan's own" },
         { id: "s3-establishing", source: "engine", brief: "the hold" },
+        // The shot list is agent-written and this list feeds a recursive delete: an id that is a
+        // path rather than a name names no file here, so a corrupt list cannot reach outside the
+        // images directory and cannot block the return (goBack's fence would refuse it whole).
+        { id: "../../../Canon/style-guide", brief: "an escape attempt" },
+        { id: "evil\\..\\up", brief: "an escape attempt, Windows-style" },
+        { id: "..", brief: "the parent itself" },
       ],
     }));
     expect(await derivedOf("nano-banana-generate")(root)).toEqual([

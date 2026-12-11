@@ -120,6 +120,11 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
     return shots
       .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
       .filter((s) => s["source"] !== "showrunner" && typeof s["id"] === "string")
+      // The id names one file in the images directory and nothing else. The shot list is
+      // agent-written and this list feeds a recursive delete, so an id carrying a path separator
+      // or a `..` names no file here — `goBack`'s own fence would refuse the whole return over
+      // it, and a corrupt id must not block the showrunner's way back.
+      .filter((s) => /^[^/\\]+$/.test(String(s["id"])) && String(s["id"]) !== ".." && String(s["id"]) !== ".")
       .map((s) => `${prod}/images/${String(s["id"])}.png`);
   };
   const video = `${prod}/video/${videoFilename}`;

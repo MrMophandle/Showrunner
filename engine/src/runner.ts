@@ -190,10 +190,12 @@ export function lastGateEvent(events: Event[], stepId: StepId): Event | undefine
 }
 
 /** What a "go back" from the open gate `from` to the earlier gate `to` would do, without doing it
- *  (spec 2026-12-09 §3.3): the non-gate steps downstream of `to` that have a status, which `goBack`
- *  resets, the approved gates strictly between the two, which keep their approvals and are walked
- *  past, and `agents`, the reset steps that are agent steps, which rerun whether or not anything
- *  was edited because an agent step is never served from cache. The refusals it answers are the
+ *  (spec 2026-12-09 §3.3, amended by spec 2026-12-11): `reset`, the non-gate steps downstream of
+ *  `to` that have a status, which `goBack` resets; `crossedGates`, the approved gates strictly
+ *  between the two, which are re-asked on the way forward with the showrunner's previous answer
+ *  named (spec 2026-12-11 §2); `agents`, the reset steps that are agent steps, which rerun whether
+ *  or not anything was edited because an agent step is never served from cache; and `sweeps`, the
+ *  reset steps whose declared `derived` files the return deletes. The refusals it answers are the
  *  four that depend only on the log and the pipeline (§3.2 items 3, 5, 6, 7), in the same words
  *  `goBack` throws them with; the console's preview route shows the answer beside the select
  *  before the showrunner clicks. */
@@ -265,14 +267,24 @@ export async function goBack(
 
   // The sweep (spec 2026-12-11 §3.3): the generated files of every reset step that declares them,
   // deleted before any event is appended. A `derived` list that cannot be computed aborts the
-  // return here, with nothing written and nothing yet deleted beyond earlier entries — the gate
-  // stays open and the click can be taken again.
+  // return here, with nothing written and nothing deleted — every path is collected and fenced
+  // before the first `rm` — and the gate stays open for the click to be taken again. The fence is
+  // non-negotiable because a `derived` list can be built from agent-written data (the shot list),
+  // and this is a recursive forced delete: a path that resolves outside the show root is refused
+  // by name, never deleted.
   const stepById = new Map(pipeline.steps.map((s) => [s.id, s] as const));
+  const fence = path.resolve(showRoot);
   const swept = new Set<string>();
   for (const id of plan.sweeps) {
-    for (const rel of await stepById.get(id)!.derived!(showRoot)) swept.add(rel);
+    for (const rel of await stepById.get(id)!.derived!(showRoot)) {
+      const abs = path.resolve(showRoot, rel);
+      if (abs !== fence && !abs.startsWith(fence + path.sep)) {
+        throw new Error(`derived path of ${JSON.stringify(id)} escapes the show root and nothing was deleted: ${JSON.stringify(rel)}`);
+      }
+      swept.add(abs);
+    }
   }
-  for (const rel of swept) await rm(path.join(showRoot, rel), { recursive: true, force: true });
+  for (const abs of swept) await rm(abs, { recursive: true, force: true });
 
   for (const id of plan.reset) await log.append({ runId, stepId: id, kind: "step_reset", payload: { by: `goback:${from}` } });
   await log.append({
@@ -763,7 +775,7 @@ async function runGateStep(
       if (e.stepId === step.id && e.kind === "gate_answered" && e.payload["approved"] === true) prior = e;
     }
     const approvedAt = prior === undefined ? "" : ` (attempt ${String(prior.payload["attempt"] ?? "?")})`;
-    message = `Asked again on the way forward, after the return from ${String(r["from"] ?? "?")} to ${String(r["to"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n`
+    message = `This gate is asked again on the way forward, after the return from ${String(r["from"] ?? "?")} to ${String(r["to"] ?? "?")} by ${String(r["by"] ?? "?")}: ${String(r["notes"] ?? "")}\n`
       + `You approved this gate before the return${approvedAt}. Approve it again to continue, or answer differently if the redone work changed your mind.\n\n${message}`;
   }
   await emit("gate_opened", { attempt, message });

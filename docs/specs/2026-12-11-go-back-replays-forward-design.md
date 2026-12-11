@@ -151,9 +151,10 @@ declares nothing: an agent step is never served from cache, rewrites its file wh
 forward, and its committed history is the record — deleting it would buy no honesty and would
 cost the on-disk copy between the return and the rewrite.
 
-`tts-generate.py`'s skip-if-exists stays as it is, now scoped to what it was for: resuming a
-crashed or QC-patched render **within one attempt**, where the manifest has not changed under it.
-The sweep is what makes that scope true across a return.
+`tts-generate.py`'s skip-if-exists stays as it is; once this spec's sweep (§3.3) lands, the skip
+is scoped to what it was for — resuming a crashed or QC-patched render **within one attempt**,
+where the manifest has not changed under it. The sweep is what makes that scope true across a
+return.
 
 ### 3.5 The casting answer rides the log
 

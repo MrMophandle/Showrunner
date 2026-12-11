@@ -853,8 +853,10 @@ export function engineDrift(started: string | undefined, now: string | undefined
 export type GoBackPreview = { ok: true; reset: string[]; crossedGates: string[]; agents: string[]; sweeps?: string[] } | { ok: false; error: string } | null;
 
 /** The three renderer steps, named here so the preview can say that a sweep through them spares
- *  the shots the showrunner made himself (spec 2026-12-11 §4.2). */
-const RENDERERS = new Set(["nano-banana-generate", "image-regenerate-1", "image-regenerate-2"]);
+ *  the shots the showrunner made himself (spec 2026-12-11 §4.2). Exported for the test that ties
+ *  these ids to the engine's episode pipeline: a renamed renderer must fail a test, not silently
+ *  drop the "shots you made yourself are kept" line. */
+export const RENDERERS = new Set(["nano-banana-generate", "image-regenerate-1", "image-regenerate-2"]);
 
 /** The warnings the Gate page prints under the preview's "these run again" line (spec 2026-12-09
  *  §5.1, amended by spec 2026-12-11 §4.2), one sentence per entry, or none. The first names the
@@ -874,8 +876,14 @@ export function goBackPreviewLines(preview: GoBackPreview): string[] {
   }
   const sweeps = preview.sweeps ?? [];
   if (sweeps.length > 0) {
-    const audio = sweeps.includes("tts-generate") || sweeps.includes("audio-mix")
-      ? " — for the audio stage that is every TTS segment and the mix" : "";
+    // The audio clause names only what this sweep deletes: a return that sweeps the mix alone
+    // must not claim every TTS segment, or the showrunner expects a resynthesis cost the click
+    // does not incur.
+    const audioParts = [
+      ...(sweeps.includes("tts-generate") ? ["every TTS segment"] : []),
+      ...(sweeps.includes("audio-mix") ? ["the mix"] : []),
+    ];
+    const audio = audioParts.length > 0 ? ` — for the audio stage that is ${audioParts.join(" and ")}` : "";
     lines.push(`the generated files of ${sweeps.join(", ")} are deleted and remade${audio}`);
     if (sweeps.some((id) => RENDERERS.has(id))) lines.push("shots you made yourself are kept");
   }
