@@ -120,6 +120,38 @@ def test_an_elevenlabs_cast_with_voice_ids_and_no_refs_passes(show_root: Path) -
     assert result.startswith("MANIFEST_OK elevenlabs:"), result
 
 
+def test_the_manifest_shape_the_updated_tts_script_prompt_produces_passes(show_root: Path) -> None:
+    """Built the way prompts/tts-script.md (DeadLight2) instructs: engine elevenlabs, per-speaker
+    voice_id + direction copied from the index voice block, model/fx/gain_db only where the block
+    carries them, guest marked, no ref/ref_text, segments in the house shape."""
+    cast = {
+        "narrator": {"voice_id": "v-narr", "direction": "steady, unhurried"},
+        "Maeve": {
+            "voice_id": "v-maeve",
+            "direction": "dry, close-mouthed",
+            "model": "eleven_multilingual_v2",
+            "fx": "comms",
+            "gain_db": -1.5,
+            "guest": True,
+        },
+    }
+    segments = [
+        {"i": 1, "speaker": "narrator", "text": "The lamp turned over the water and the night held still.", "gap_before": 0.3},
+        {"i": 2, "speaker": "Maeve", "text": "You are late, keeper, and the tide will not wait for either of us.",
+         "gap_before": 0.5, "delivery": "Dry and close-mouthed, but clipped now, the words coming fast.",
+         "fx_override": None},
+    ]
+    (show_root / "Canon").mkdir(parents=True, exist_ok=True)
+    (show_root / "Canon/voice-registry.md").write_text(REGISTRY, encoding="utf-8")
+    out = show_root / "Production/ep01/tts-script.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"episode": "ep01", "engine": "elevenlabs", "cast": cast, "segments": segments}),
+                   encoding="utf-8")
+    done = _run(show_root, "ep01")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _result(done.stdout).startswith("MANIFEST_OK elevenlabs:")
+
+
 def test_an_elevenlabs_model_that_is_present_must_be_a_non_empty_string(show_root: Path) -> None:
     _elevenlabs_episode(show_root, {
         "narrator": {"voice_id": "v-narr", "model": ""},
