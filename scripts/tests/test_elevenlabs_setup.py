@@ -62,6 +62,7 @@ def show(tmp_path, monkeypatch):
     }}
     (tmp_path / "Canon" / "cast.json").write_text(json.dumps(index))
     mapping = {
+        "_note": "DRAFT meta key, not a seat",
         "sable": {"name": "Kelli", "voice_id": "ID_SABLE"},
         "remo": {"name": "Wayne", "voice_id": "ID_REMO"},
         "filing-clerk": {"name": "Richie", "voice_id": "ID_CLERK", "direction": "A calm clerk."},
@@ -256,3 +257,27 @@ def test_measure_lufs_parses_loudnorm_summary(monkeypatch):
     R.stderr = stderr
     monkeypatch.setattr(setup.subprocess, "run", lambda *a, **k: R)
     assert setup.measure_lufs("a.wav") == -23.4
+
+
+# ---- recast completeness --------------------------------------------------------------------
+
+def test_recast_refuses_voiced_seat_missing_from_mapping(show, capsys):
+    m = json.loads((show / "Canon" / "recast.json").read_text())
+    del m["remo"]
+    (show / "Canon" / "recast.json").write_text(json.dumps(m))
+    before = (show / "Canon" / "cast.json").read_text()
+    with pytest.raises(SystemExit) as err:
+        run(show, "recast", "--mapping", "Canon/recast.json")
+    assert "voiced seats not in mapping: remo" in str(err.value)
+    assert (show / "Canon" / "cast.json").read_text() == before
+
+
+def test_recast_allow_partial_warns_and_proceeds(show, capsys):
+    m = json.loads((show / "Canon" / "recast.json").read_text())
+    del m["remo"]
+    (show / "Canon" / "recast.json").write_text(json.dumps(m))
+    run(show, "recast", "--mapping", "Canon/recast.json", "--allow-partial")
+    assert "voiced seats not in mapping: remo" in capsys.readouterr().err
+    cast = read_index(show)
+    assert cast["sable"]["voice"]["voice_id"] == "ID_SABLE"
+    assert cast["remo"]["voice"]["ref"]  # left as it was

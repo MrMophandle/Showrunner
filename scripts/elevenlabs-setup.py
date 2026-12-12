@@ -11,7 +11,7 @@
       seat's fx chain, measure integrated LUFS, and write gain_db = round(target - measured, 1)
       into the seat's voice block; target is audio.voiceDesignLoudnessI. A seat that already has
       gain_db is refused, before anything is rendered, unless --force.
-  elevenlabs-setup.py recast --mapping Canon/recast-2026-12-12.json [--dry-run]
+  elevenlabs-setup.py recast --mapping Canon/recast-2026-12-12.json [--dry-run] [--allow-partial]
       Rewrite each mapped seat's voice block to {voice_id, model?, direction, fx?, gain_db?,
       status: "LOCKED"}, dropping ref, ref_text, speed and temperature; every other key of the
       existing block (fx, gain_db, registers, note, ...) is kept as is.
@@ -188,7 +188,7 @@ def _recast_block(old: dict, entry: dict) -> dict:
 
 
 def cmd_recast(args, cfg, root) -> None:
-    mapping = _load_json(root, args.mapping)
+    mapping = {k: v for k, v in _load_json(root, args.mapping).items() if not k.startswith("_")}
     index_file = _index_file(cfg, root)
     index = castindex.load(cfg, root)
     problems = []
@@ -198,6 +198,14 @@ def cmd_recast(args, cfg, root) -> None:
             problems.append(f"{seat}: no voice block in the cast index")
         elif not isinstance(entry, dict) or not entry.get("voice_id"):
             problems.append(f"{seat}: mapping entry has no voice_id")
+    unmapped = sorted(k for k, e in index["cast"].items()
+                      if isinstance(e.get("voice"), dict) and k not in mapping)
+    if unmapped:
+        line = f"voiced seats not in mapping: {', '.join(unmapped)}"
+        if not args.allow_partial:
+            problems.append(line + " (pass --allow-partial to leave them as they are)")
+        else:
+            print(f"warning: {line}", file=sys.stderr)
     if problems:
         sys.exit("elevenlabs-setup: recast refused, nothing written:\n  " + "\n  ".join(problems))
     for seat, entry in mapping.items():
@@ -233,6 +241,8 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("recast")
     r.add_argument("--mapping", required=True)
     r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--allow-partial", action="store_true",
+                   help="proceed although some voiced seats are missing from the mapping")
     args = ap.parse_args(argv)
     cfg = sc.load(root)
     {"verify": cmd_verify, "dictionary": cmd_dictionary,
