@@ -139,6 +139,10 @@ export async function missingRefs(showRoot: string, episodeId: string, show: Sho
       const v = found.voice;
       if (v === undefined || v === null) missing.push(`${entry.name}: no voice in ${indexRel} (key ${key})`);
       else if (!voiceReady(found)) missing.push(`${entry.name}: voice is not LOCKED in ${indexRel} (key ${key})`);
+      // An ElevenLabs seat (spec 2026-12-12) is a hosted voice: a non-empty `voice_id` is the whole
+      // voice, and `elevenlabs-setup.py recast` drops `ref`, so no WAV is owed. A block without a
+      // `voice_id` is still a cloned reference and keeps the WAV demand.
+      else if (typeof v.voice_id === "string" && v.voice_id.trim() !== "") continue;
       else if (typeof v.ref !== "string" || !(await exists(resolveShowPath(showRoot, v.ref)))) missing.push(`${entry.name}: voice WAV missing at ${typeof v.ref === "string" ? v.ref : "(no ref)"} (${indexRel} key ${key})`);
     }
   }

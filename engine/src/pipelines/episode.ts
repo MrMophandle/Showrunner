@@ -372,9 +372,10 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       // `derived` names what the sweep deletes on a return (spec 2026-12-11 §3.4): every segment
       // and the manifest, so `tts-generate.py`'s skip-if-exists is scoped to resuming within one
       // attempt and can never serve a segment rendered from before the return. No hand-made audio
-      // exists, so nothing is spared.
+      // exists, so nothing is spared. `qc-credits.json` is the truncation-QC spend ledger: it
+      // resets on a return (final review I6, 2026-12-12), so a backward move re-arms the cap.
       kind: "script", id: "tts-generate", dependsOn: ["casting-gate"], argv: py("tts-generate.py"), inputs: [ttsScript], outputs: [manifest], timeoutMs: 3 * HOUR,
-      derived: async () => [`${prod}/audio/segments`, manifest],
+      derived: async () => [`${prod}/audio/segments`, manifest, `${prod}/audio/qc-credits.json`],
     },
     { kind: "script", id: "truncation-qc", dependsOn: ["tts-generate"], argv: py("truncation-qc.py"), inputs: [ttsScript, manifest], outputs: [ttsScript, manifest], timeoutMs: 30 * MIN },
     { kind: "script", id: "pace-qc", dependsOn: ["truncation-qc"], argv: py("pace-qc.py"), inputs: [ttsScript, manifest], outputs: [ttsScript, manifest], timeoutMs: HOUR },

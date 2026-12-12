@@ -14,55 +14,34 @@ import json, os, subprocess, sys, tempfile
 import numpy as np
 import soundfile as sf
 
+from lib import engines
 from lib import showconfig as sc
 
-KOKORO_MODELS = os.path.expanduser("~/Models/kokoro")
-QWEN3_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
-
-def trim(a: np.ndarray, sr: int) -> np.ndarray:
+def trim(a: np.ndarray, sr: int, pad_s: float = 0.03) -> np.ndarray:
     idx = np.where(np.abs(a) > 0.01)[0]  # ~-40 dBFS
     if not len(idx):
         return a
-    pad = int(sr * 0.03)
+    pad = int(sr * pad_s)
     return a[max(0, idx[0] - pad):min(len(a), idx[-1] + pad)]
 
-def make_synth(engine: str, cast: dict):
-    """Returns synth(text, cast_entry, delivery) -> np.ndarray at the show sample rate."""
-    if engine == "qwen3":
-        from mlx_audio.tts.utils import load_model
-        model = load_model(QWEN3_MODEL)
-        # fail fast on missing references before burning any synth time
-        for spk, c in cast.items():
-            if not c.get("ref") or not c.get("ref_text"):
-                sys.exit(f"tts-generate: qwen3 cast entry '{spk}' missing ref/ref_text")
-            if not os.path.exists(c["ref"]):
-                sys.exit(f"tts-generate: reference WAV not found: {c['ref']}")
+PEAK_CEILING = 10 ** (-1 / 20)  # -1 dBFS
 
-        import mlx.core as mx
 
-        def synth(text: str, c: dict, delivery: str | None, seed: int = 0) -> np.ndarray:
-            instruct = delivery or c.get("direction")
-            kwargs = {"speed": c["speed"]} if c.get("speed") else {}
-            # per-character sampling temperature: low = consistent prosody/pace
-            # (narration backbone), default 0.9 = expressive variance (dialogue)
-            if c.get("temperature") is not None:
-                kwargs["temperature"] = c["temperature"]
-            # pinned per-segment seed = reproducible takes (same manifest ->
-            # identical audio); pace-qc re-rolls by bumping the segment's seed,
-            # mirroring the image pipeline's seed convention
-            mx.random.seed(seed)
-            res = list(model.generate(text=text, ref_audio=c["ref"], ref_text=c["ref_text"],
-                                      instruct=instruct, lang_code="english", **kwargs))
-            return np.concatenate([np.asarray(r.audio, dtype=np.float64) for r in res])
-        return synth
-    # legacy kokoro
-    from kokoro_onnx import Kokoro
-    kokoro = Kokoro(f"{KOKORO_MODELS}/kokoro-v1.0.onnx", f"{KOKORO_MODELS}/voices-v1.0.bin")
+def apply_gain(a: np.ndarray, cast_entry: dict) -> np.ndarray:
+    """Per-voice loudness trim: the cast entry's optional gain_db (written by calibrate).
+    A missing key returns the array unchanged, not a near-1 multiply.
 
-    def synth(text: str, c: dict, delivery: str | None, seed: int = 0) -> np.ndarray:
-        samples, _ = kokoro.create(text, voice=c["voice"], speed=c["speed"], lang="en-us")
-        return np.asarray(samples, dtype=np.float64)
-    return synth
+    Spec decision 7 says the gain is peak-limited: when the gained take's absolute peak exceeds
+    -1 dBFS, the whole array is scaled down so its peak sits at -1 dBFS (final review I5). This is
+    a plain normalisation, not a compressor, so a +20 dB seat on a hot take cannot clip the int16
+    WAV and a quiet take is left exactly as the gain made it."""
+    if "gain_db" not in cast_entry:
+        return a
+    out = a * 10 ** (float(cast_entry["gain_db"]) / 20)
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > PEAK_CEILING:
+        out = out * (PEAK_CEILING / peak)
+    return out
 
 def main() -> None:
     # The engine runs this with the show root as the working directory; --show-root <path> is for
@@ -83,7 +62,7 @@ def main() -> None:
     outdir = f"{base}/audio/segments"
     os.makedirs(outdir, exist_ok=True)
 
-    synth = make_synth(engine, cast)
+    synth = engines.make_synth(engine, cast, {"base": base, "sr": sr, "cfg": cfg})
     print(f"engine: {engine}")
     manifest = []
     for pos, seg in enumerate(segs, 1):
@@ -93,22 +72,14 @@ def main() -> None:
         c = cast[spk]
         out = f"{outdir}/{i:04d}.wav"
         if not os.path.exists(out):
-            # Interruption support: for cutoff segments, synthesize the fuller
-            # sentence (tts_text_full) so prosody stays mid-flight, then slice
-            # the audio where the visible text ends. A dash-terminated text
-            # rendered alone gets a false end-of-sentence cadence.
-            synth_text = seg["text"]
+            # Interruption support: for cutoff segments, the engine synthesizes the fuller
+            # sentence (tts_text_full) so prosody stays mid-flight, then slices the audio
+            # where the visible text ends. A dash-terminated text rendered alone gets a
+            # false end-of-sentence cadence.
             cutoff = bool(seg.get("cutoff")) and seg.get("tts_text_full")
-            if cutoff:
-                synth_text = seg["tts_text_full"]
-            arr = synth(synth_text, c, seg.get("delivery"), seed=int(seg.get("seed", i * 7919 + 13)))
-            if cutoff:
-                visible = seg["text"].rstrip('—-–" ').strip()
-                ratio = min(0.97, (len(visible) / max(1, len(synth_text))) * 1.05)
-                n = max(int(sr * 0.2), int(len(arr) * ratio))
-                arr = arr[:n]
-                fade = min(int(sr * 0.02), len(arr))
-                arr[-fade:] = arr[-fade:] * np.linspace(1.0, 0.0, fade)
+            arr = synth(seg["tts_text_full"] if cutoff else seg["text"], c, seg.get("delivery"),
+                        seed=int(seg.get("seed", i * 7919 + 13)), i=i,
+                        visible_text=seg["text"] if cutoff else None)
             fx = seg.get("fx_override") or c.get("fx")
             if fx:
                 with tempfile.TemporaryDirectory() as td:
@@ -119,7 +90,10 @@ def main() -> None:
                     )
                     arr, _ = sf.read(f"{td}/b.wav")
                     arr = np.asarray(arr, dtype=np.float64)
-            arr = trim(arr, sr)
+            # Gain lands after the fx chain (calibration measures through it), before trim.
+            arr = apply_gain(arr, c)
+            # ElevenLabs renders carry no breath/room padding, so a 30 ms pad clips soft onsets.
+            arr = trim(arr, sr, pad_s=0.10 if engine == "elevenlabs" else 0.03)
             sf.write(out, arr, sr)
         dur = sf.info(out).duration
         manifest.append({"i": i, "speaker": spk, "duration_s": round(dur, 3),
@@ -138,5 +112,5 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (sc.ShowConfigError, FileNotFoundError) as err:
+    except (sc.ShowConfigError, engines.EngineError, FileNotFoundError) as err:
         sys.exit(f"tts-generate: {err}")

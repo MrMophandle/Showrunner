@@ -45,6 +45,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from lib import qcledger
 from lib import showconfig as sc
 from lib.child import run_forwarding
 
@@ -159,12 +160,15 @@ def main() -> None:
         sys.exit("truncation-qc: episode id missing (usage: truncation-qc.py <episode> [--show-root <path>])")
     base = f"{prod}/{ep}"
     doc = json.load(open(f"{base}/tts-script.json"))
-    if doc.get("engine", "kokoro") != "qwen3":
+    engine = doc.get("engine", "kokoro")
+    if engine not in ("qwen3", "elevenlabs"):
         # A skipped pass is a FINISHED pass: report the bar full before the result line, so a
         # console does not leave this step showing 0 of 2 rounds forever.
         sc.progress(PASSES, PASSES, "rounds")
-        print("TRUNCATION_QC_SKIP (kokoro engine is deterministic)")
+        print("TRUNCATION_QC_SKIP (engine has no sampling variance to QC)")
         return
+    # qwen3 re-rolls are free; elevenlabs re-rolls bill credits, capped per episode.
+    cap = float(sc.value(cfg, "audio", "qcRerenderCreditCap", default=1000))
 
     for rnd in range(1, PASSES + 1):
         bad = find_truncated(base, doc)
@@ -180,9 +184,31 @@ def main() -> None:
         texts = {s["i"]: s for s in doc["segments"]}
         for i in bad:
             print(f"  seg {i:4d}: cut off -- ...{texts[i]['text'][-48:]!r}")
-        reroll(base, doc, bad)
-        json.dump(doc, open(f"{base}/tts-script.json", "w"), indent=1)
-        resynth(ep)
+        refused = []
+        if engine == "elevenlabs":
+            allowed = []
+            for i in bad:
+                est = qcledger.estimate(texts[i]["text"])
+                if qcledger.spend(base, est, cap):
+                    print(f"  seg {i:4d}: re-render (~{est:g} credits)")
+                    allowed.append(i)
+                else:
+                    refused.append(i)
+            bad = allowed
+        if bad:
+            reroll(base, doc, bad)
+            json.dump(doc, open(f"{base}/tts-script.json", "w"), indent=1)
+            resynth(ep)
+        if refused:
+            # The result line stays exactly as parsers expect it; the lines around it say what
+            # was refused and where the two levers live (final review I6).
+            print(f"  refused re-render (cap reached): segments {', '.join(str(i) for i in refused)}")
+            print(f"TRUNCATION_QC_CAPPED ({len(refused)} segments still hot, cap reached)")
+            print(f"  spend ledger: {base}/audio/qc-credits.json (credits this episode has spent "
+                  f"on QC re-renders; a backward move past tts-generate resets it)")
+            print(f"  cap: audio.qcRerenderCreditCap in showrunner.json (currently {cap:g}); raise "
+                  f"it to allow more re-renders, or fix the refused segments by hand")
+            sys.exit(1)
 
     # Survivors are not a sampling fluke -- fail loudly rather than ship a
     # chopped word, and name the segments so a human can look at them.

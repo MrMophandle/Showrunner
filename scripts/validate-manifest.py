@@ -169,6 +169,16 @@ def main():
         words = sum(len(s["text"].split()) for s in segs)
         summary = (f"qwen3: {len(segs)} segments, {len(cast)} cast, {nd} directed, "
                    f"~{words} words, {reed_count} heteronym respellings")
+    elif engine == "elevenlabs":
+        # An elevenlabs cast entry names a stored voice, not a reference clip: voice_id replaces
+        # ref/ref_text; model is an optional per-voice override; gain_db is written by calibrate.
+        for spk, c in cast.items():
+            vid = c.get("voice_id")
+            if not (isinstance(vid, str) and vid.strip()):
+                fails.append(f"cast {spk!r} missing 'voice_id'")
+            if "model" in c and not (isinstance(c["model"], str) and c["model"].strip()):
+                fails.append(f"cast {spk!r} model must be a non-empty string")
+        summary = f"elevenlabs: {len(segs)} segments, {len(cast)} cast"
     else:
         summary = f"kokoro (legacy): {len(segs)} segments"
 
