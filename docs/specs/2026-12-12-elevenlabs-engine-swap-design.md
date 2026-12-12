@@ -98,12 +98,17 @@ Decision 12 scopes the re-render to season 2; its episodes' `tts-script.json` ma
 
 ### One-time setup (ordered)
 
+Calibration renders through each seat's `voice_id`, so it must follow the recast; before the recast no seat has a `voice_id` and `elevenlabs-setup.py calibrate` refuses to run (final review I2, 2026-12-12).
+
 1. Ryan upgrades the account to Creator (his dashboard action; decision 10).
-2. REST slot-behavior verification (one cheap call, assert `voice_slots_used` unchanged).
-3. Pronunciation dictionary created from `Canon/pronunciation.json`.
-4. Loudness calibration writes per-seat `gain_db`.
-5. cast.json rewritten: 19 voice_ids from the casting board, the-mute's `model` pin, filing-clerk's direction rewrite, ref/ref_text/speed/temperature retired.
-6. New episode manifests (and migrated season-2 manifests) carry `engine: "elevenlabs"`. `audio.sampleRate` stays 24000 (decision 10).
+2. `elevenlabs-setup.py verify`: REST slot-behavior baseline (one cheap call; record `voice_slots_used`).
+3. `elevenlabs-setup.py dictionary`: pronunciation dictionary created from `Canon/pronunciation.json`, after Ryan reviews the DRAFT rules in that file.
+4. `elevenlabs-setup.py recast`: cast.json rewritten — 19 voice_ids from the casting board, the-mute's `model` pin, filing-clerk's direction rewrite, ref/ref_text/speed/temperature retired — and the index's `audio.engine` flipped to `"elevenlabs"` (a stale qwen `audio.model` is dropped).
+5. `elevenlabs-setup.py verify` again: confirm `voice_slots_used` still matches step 2 and credits remain before the first paid render.
+6. `elevenlabs-setup.py calibrate`: loudness calibration writes per-seat `gain_db`.
+7. `elevenlabs-setup.py verify` again: confirm `voice_slots_used` is unchanged from step 2.
+8. `migrate-manifest.py` once per season-2 episode: each manifest carries `engine: "elevenlabs"`; new episode manifests carry it from the start. `audio.sampleRate` stays 24000 (decision 10).
+9. Re-render season 2.
 
 ### What's left to the builder
 

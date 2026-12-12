@@ -14,7 +14,8 @@
   elevenlabs-setup.py recast --mapping Canon/recast-2026-12-12.json [--dry-run] [--allow-partial]
       Rewrite each mapped seat's voice block to {voice_id, model?, direction, fx?, gain_db?,
       status: "LOCKED"}, dropping ref, ref_text, speed and temperature; every other key of the
-      existing block (fx, gain_db, registers, note, ...) is kept as is.
+      existing block (fx, gain_db, registers, note, ...) is kept as is. Also sets the index's
+      audio.engine to "elevenlabs" and drops a stale qwen audio.model; other audio keys stay.
 
 Every subcommand takes --show-root <path> (default: the working directory) and, where it calls
 the API, reads ELEVENLABS_API_KEY from the environment. Only calibrate and the dictionary POST
@@ -141,6 +142,12 @@ def cmd_calibrate(args, cfg, root) -> None:
     index_file = _index_file(cfg, root)
     index = castindex.load(cfg, root)
     seats = _voiced(index)
+    if not seats:
+        # Before recast no block carries a voice_id, so there is nothing to render; exiting zero
+        # here let the operator believe calibration had run (final review I2).
+        sys.exit("elevenlabs-setup: no seat in the cast index has a voice_id, so there is nothing "
+                 "to calibrate. Run `elevenlabs-setup.py recast --mapping <file>` first, then "
+                 "calibrate.")
     if args.seat:
         missing = [s for s in args.seat if s not in seats]
         if missing:
@@ -217,6 +224,14 @@ def cmd_recast(args, cfg, root) -> None:
               f"model {new.get('model', el.DEFAULT_MODEL + ' (default)')}, "
               f"direction {'overridden' if entry.get('direction') else 'kept'}, "
               f"dropped {', '.join(dropped) or 'nothing'}")
+    # The cast index names the engine that synthesises it; recast is what makes that elevenlabs
+    # (final review I1). A qwen `model` key under audio names a model the new engine never reads.
+    audio = index.setdefault("audio", {})
+    old_engine = audio.get("engine", "(none)")
+    audio["engine"] = "elevenlabs"
+    stale_model = audio.pop("model", None)
+    print(f"audio.engine: {old_engine} -> elevenlabs"
+          + (f"; audio.model {stale_model} removed" if stale_model is not None else ""))
     if args.dry_run:
         print(f"dry run: {len(mapping)} seats would change; nothing written")
         return

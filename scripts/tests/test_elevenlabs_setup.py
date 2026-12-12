@@ -117,6 +117,31 @@ def test_recast_dry_run_writes_nothing_and_prints_summary(show, capsys):
     assert "sable" in out and "ID_SABLE" in out
 
 
+def _with_qwen_audio(root):
+    doc = json.loads((root / "Canon" / "cast.json").read_text())
+    doc["audio"] = {"engine": "qwen3", "model": "Qwen3-TTS-12Hz-1.7B-Base", "sampleRate": 24000}
+    (root / "Canon" / "cast.json").write_text(json.dumps(doc))
+
+
+def test_recast_flips_audio_engine_and_drops_stale_qwen_model(show, capsys):
+    # Final review I1: nothing else sets the cast index's engine, so recast must.
+    _with_qwen_audio(show)
+    run(show, "recast", "--mapping", "Canon/recast.json")
+    audio = json.loads((show / "Canon" / "cast.json").read_text())["audio"]
+    assert audio == {"engine": "elevenlabs", "sampleRate": 24000}  # other audio keys survive
+    out = capsys.readouterr().out
+    assert "audio.engine: qwen3 -> elevenlabs" in out
+    assert "audio.model Qwen3-TTS-12Hz-1.7B-Base removed" in out
+
+
+def test_recast_dry_run_shows_engine_flip_without_writing(show, capsys):
+    _with_qwen_audio(show)
+    before = (show / "Canon" / "cast.json").read_text()
+    run(show, "recast", "--mapping", "Canon/recast.json", "--dry-run")
+    assert (show / "Canon" / "cast.json").read_text() == before
+    assert "audio.engine: qwen3 -> elevenlabs" in capsys.readouterr().out
+
+
 def test_recast_unknown_seat_fails_before_writing(show):
     m = json.loads((show / "Canon" / "recast.json").read_text())
     m["nobody"] = {"name": "X", "voice_id": "ID_X"}
@@ -205,6 +230,20 @@ def test_calibration_sentence_is_the_briefs_exact_text():
     assert setup.CALIBRATION_TEXT == (
         "The manifest said forty-four souls, and the manifest was correct when it was set. "
         "What the lane took after that, nobody wrote down, and nobody read it back.")
+
+
+def test_calibrate_before_recast_exits_nonzero_and_names_recast(show, monkeypatch):
+    # Final review I2: before recast no block has a voice_id; this used to render nothing and
+    # exit 0, which reads as a finished calibration.
+    fake = FakeTransport({})
+    monkeypatch.setattr(el, "transport", fake)
+    before = (show / "Canon" / "cast.json").read_text()
+    with pytest.raises(SystemExit) as err:
+        run(show, "calibrate")
+    assert err.value.code not in (0, None)
+    assert "recast" in str(err.value)
+    assert fake.calls == []
+    assert (show / "Canon" / "cast.json").read_text() == before
 
 
 def test_calibrate_refuses_second_run_without_force(calib, capsys):
