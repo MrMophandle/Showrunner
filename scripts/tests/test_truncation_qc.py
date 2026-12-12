@@ -184,7 +184,12 @@ def test_elevenlabs_with_cap_zero_deletes_nothing_prints_capped_and_exits_1(tmp_
     with pytest.raises(SystemExit) as e:
         tq.main()
     assert e.value.code == 1
-    assert "TRUNCATION_QC_CAPPED (1 segments still hot, cap reached)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "TRUNCATION_QC_CAPPED (1 segments still hot, cap reached)" in out
+    # Final review I6: the stop names what was refused and where both levers live.
+    assert "refused re-render (cap reached): segments 1" in out
+    assert "Production/ep99/audio/qc-credits.json" in out  # show-relative, as the script runs
+    assert "audio.qcRerenderCreditCap" in out
     assert os.path.exists(f"{base}/audio/segments/0001.wav")
     assert not os.path.exists(f"{base}/audio/qc-credits.json")
     assert json.load(open(f"{base}/tts-script.json"))["segments"][0].get("seed") is None

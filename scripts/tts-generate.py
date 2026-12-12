@@ -24,12 +24,24 @@ def trim(a: np.ndarray, sr: int, pad_s: float = 0.03) -> np.ndarray:
     pad = int(sr * pad_s)
     return a[max(0, idx[0] - pad):min(len(a), idx[-1] + pad)]
 
+PEAK_CEILING = 10 ** (-1 / 20)  # -1 dBFS
+
+
 def apply_gain(a: np.ndarray, cast_entry: dict) -> np.ndarray:
     """Per-voice loudness trim: the cast entry's optional gain_db (written by calibrate).
-    A missing key returns the array unchanged, not a near-1 multiply."""
+    A missing key returns the array unchanged, not a near-1 multiply.
+
+    Spec decision 7 says the gain is peak-limited: when the gained take's absolute peak exceeds
+    -1 dBFS, the whole array is scaled down so its peak sits at -1 dBFS (final review I5). This is
+    a plain normalisation, not a compressor, so a +20 dB seat on a hot take cannot clip the int16
+    WAV and a quiet take is left exactly as the gain made it."""
     if "gain_db" not in cast_entry:
         return a
-    return a * 10 ** (float(cast_entry["gain_db"]) / 20)
+    out = a * 10 ** (float(cast_entry["gain_db"]) / 20)
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > PEAK_CEILING:
+        out = out * (PEAK_CEILING / peak)
+    return out
 
 def main() -> None:
     # The engine runs this with the show root as the working directory; --show-root <path> is for

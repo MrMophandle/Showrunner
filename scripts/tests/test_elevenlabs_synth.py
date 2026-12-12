@@ -165,6 +165,15 @@ def test_billed_200_with_unreadable_body_raises_without_resend(env, monkeypatch)
     assert len(fake.calls) == 1
 
 
+def test_billed_200_with_empty_audio_raises_without_resend(env, monkeypatch):
+    # Final review M1: an empty take must not be written and locked as a silent segment.
+    body = json.dumps({"audio_base64": "", "alignment": None}).encode()
+    fake = install(monkeypatch, (200, {}, body), (200, {}, canned()))
+    with pytest.raises(engines.EngineError, match="billed.*empty"):
+        el.make(CAST, ctx())("x", CAST["sable"], None)
+    assert len(fake.calls) == 1
+
+
 # (d) PCM decode
 
 def test_pcm_decodes_int16_to_float(env, monkeypatch):

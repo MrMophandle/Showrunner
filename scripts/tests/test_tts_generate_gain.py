@@ -29,6 +29,23 @@ def test_absent_gain_db_leaves_array_untouched():
     assert np.array_equal(out, arr)
 
 
+def test_hot_take_is_peak_limited_to_minus_1_dbfs():
+    # Final review I5: +20 dB on a take peaking at 0.5 would reach 5.0 and clip the int16 WAV.
+    arr = np.array([0.1, -0.5, 0.25])
+    out = tg.apply_gain(arr, {"gain_db": 20.0})
+    ceiling = 10 ** (-1 / 20)
+    assert np.isclose(np.max(np.abs(out)), ceiling)
+    # Scaled as a whole, not clipped: the sample ratios are unchanged.
+    np.testing.assert_allclose(out, arr * (ceiling / 0.5))
+
+
+def test_quiet_take_under_the_ceiling_is_untouched_by_the_limiter():
+    arr = np.array([0.01, -0.02, 0.005])
+    out = tg.apply_gain(arr, {"gain_db": 6.02})
+    np.testing.assert_allclose(out, arr * 10 ** (6.02 / 20))
+    assert np.max(np.abs(out)) < 10 ** (-1 / 20)
+
+
 def _speech_with_silence():
     a = np.zeros(SR * 2)
     a[SR:SR + 2400] = 0.5  # 100 ms of speech starting at 1.0 s

@@ -200,7 +200,14 @@ def main() -> None:
             json.dump(doc, open(f"{base}/tts-script.json", "w"), indent=1)
             resynth(ep)
         if refused:
+            # The result line stays exactly as parsers expect it; the lines around it say what
+            # was refused and where the two levers live (final review I6).
+            print(f"  refused re-render (cap reached): segments {', '.join(str(i) for i in refused)}")
             print(f"TRUNCATION_QC_CAPPED ({len(refused)} segments still hot, cap reached)")
+            print(f"  spend ledger: {base}/audio/qc-credits.json (credits this episode has spent "
+                  f"on QC re-renders; a backward move past tts-generate resets it)")
+            print(f"  cap: audio.qcRerenderCreditCap in showrunner.json (currently {cap:g}); raise "
+                  f"it to allow more re-renders, or fix the refused segments by hand")
             sys.exit(1)
 
     # Survivors are not a sampling fluke -- fail loudly rather than ship a

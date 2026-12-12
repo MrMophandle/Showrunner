@@ -120,6 +120,10 @@ def _decode(resp_body: bytes) -> tuple[np.ndarray, list]:
     except (ValueError, KeyError, TypeError, binascii.Error) as err:
         raise EngineError(f"elevenlabs returned HTTP 200 (billed) but the body was unreadable "
                           f"({err}); not re-sent: {resp_body[:200]!r}") from err
+    if arr.size == 0:
+        # An empty take would be written as a zero-length WAV and locked (final review M1).
+        raise EngineError("elevenlabs returned HTTP 200 (billed) but the audio was empty "
+                          "(no samples decoded); not re-sent")
     alignment = payload.get("alignment")
     ends = alignment.get("character_end_times_seconds") if isinstance(alignment, dict) else None
     return arr, ends if isinstance(ends, list) else []
