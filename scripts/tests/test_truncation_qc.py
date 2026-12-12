@@ -153,3 +153,56 @@ def test_reroll_bumps_an_already_bumped_seed_again(tmp_path):
     tq.reroll(base, doc, [7])
 
     assert doc["segments"][0]["seed"] == 500000 + 104729
+
+
+# ── engine gates and the credit cap ─────────────────────────────────────────
+
+import pytest
+
+
+def _show(tmp_path, monkeypatch, engine, cap=None):
+    """A show root with one hot-ending segment, tts-script engine set, resynth stubbed."""
+    from conftest import FIXTURES_DIR
+    cfg = json.load(open(FIXTURES_DIR / "showrunner.json"))
+    if cap is not None:
+        cfg["audio"]["qcRerenderCreditCap"] = cap
+    (tmp_path / "showrunner.json").write_text(json.dumps(cfg))
+    rng = np.random.default_rng(1)
+    segs = [{"i": 1, "speaker": "narrator", "text": "x" * 100}]
+    base = _episode(tmp_path, segs, {1: _speech(3.0, rng)})
+    doc = json.load(open(f"{base}/tts-script.json"))
+    doc["engine"] = engine
+    json.dump(doc, open(f"{base}/tts-script.json", "w"))
+    calls = []
+    monkeypatch.setattr(tq, "resynth", lambda ep: calls.append(ep))
+    monkeypatch.setattr("sys.argv", ["truncation-qc.py", "ep99", "--show-root", str(tmp_path)])
+    return base, calls
+
+
+def test_elevenlabs_with_cap_zero_deletes_nothing_prints_capped_and_exits_1(tmp_path, monkeypatch, capsys):
+    base, calls = _show(tmp_path, monkeypatch, "elevenlabs", cap=0)
+    with pytest.raises(SystemExit) as e:
+        tq.main()
+    assert e.value.code == 1
+    assert "TRUNCATION_QC_CAPPED (1 segments still hot, cap reached)" in capsys.readouterr().out
+    assert os.path.exists(f"{base}/audio/segments/0001.wav")
+    assert not os.path.exists(f"{base}/audio/qc-credits.json")
+    assert json.load(open(f"{base}/tts-script.json"))["segments"][0].get("seed") is None
+    assert calls == []
+
+
+def test_elevenlabs_within_cap_rerolls_and_prints_estimated_cost(tmp_path, monkeypatch, capsys):
+    base, calls = _show(tmp_path, monkeypatch, "elevenlabs", cap=1000)
+    # the stubbed resynth renders nothing, but the WAV was deleted so the segment stops being
+    # flagged and the run finishes cleanly
+    tq.main()
+    out = capsys.readouterr().out
+    assert "~50 credits" in out
+    assert json.load(open(f"{base}/audio/qc-credits.json"))["spent"] == 50.0
+    assert calls == ["ep99"]
+
+
+def test_kokoro_still_skips_with_the_new_message(tmp_path, monkeypatch, capsys):
+    _show(tmp_path, monkeypatch, "kokoro")
+    tq.main()
+    assert "(engine has no sampling variance to QC)" in capsys.readouterr().out

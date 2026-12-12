@@ -11,6 +11,7 @@ Kokoro episodes: no-op (deterministic engine)."""
 import json, os, statistics, subprocess, sys
 from pathlib import Path
 
+from lib import qcledger
 from lib import showconfig as sc
 from lib.child import run_forwarding
 
@@ -54,14 +55,19 @@ def main() -> None:
         sys.exit("pace-qc: episode id missing (usage: pace-qc.py <episode> [--show-root <path>])")
     base = f"{prod}/{ep}"
     doc = json.load(open(f"{base}/tts-script.json"))
-    if doc.get("engine", "kokoro") != "qwen3":
+    engine = doc.get("engine", "kokoro")
+    if engine not in ("qwen3", "elevenlabs"):
         # A skipped pass is a FINISHED pass: report the bar full before the result line, so a
         # console does not leave this step showing 0 of 3 rounds forever.
         sc.progress(PASSES, PASSES, "rounds")
-        print("PACE_QC_SKIP (kokoro engine is deterministic)")
+        print("PACE_QC_SKIP (engine has no sampling variance to QC)")
         return
+    # qwen3 re-rolls are free; elevenlabs re-rolls bill credits, capped per episode and shared
+    # with truncation-qc through the same ledger file.
+    cap = float(sc.value(cfg, "audio", "qcRerenderCreditCap", default=1000))
     texts = {s["i"]: s for s in doc["segments"]}
 
+    capped: set = set()
     for rnd in range(1, PASSES + 1):
         man = json.load(open(f"{base}/audio/manifest.json"))
         rows = []
@@ -84,7 +90,24 @@ def main() -> None:
             sc.progress(PASSES, PASSES, "rounds")
             print(f"PACE_QC_OK ({len(rows)} {narrator} segments within band)")
             return
-        for i in outliers:
+        rerollable = outliers
+        if engine == "elevenlabs":
+            # A refused spend leaves the take on disk; that outlier falls through to the free
+            # atempo clamp below. Segments refused in an earlier round are not asked again.
+            rerollable = []
+            for i in outliers:
+                if i in capped:
+                    continue
+                est = qcledger.estimate(texts[i]["text"])
+                if qcledger.spend(base, est, cap):
+                    print(f"  seg {i}: re-render (~{est:g} credits)")
+                    rerollable.append(i)
+                else:
+                    capped.add(i)
+                    print(f"  seg {i}: credit cap reached, left for the atempo clamp")
+            if not rerollable:
+                break
+        for i in rerollable:
             p = f"{base}/audio/segments/{i:04d}.wav"
             if os.path.exists(p):
                 os.remove(p)
