@@ -26,6 +26,7 @@ import numpy as np
 from . import EngineError, ratio_slice
 
 API = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=pcm_24000"
+OUTPUT_SR = 24000  # the sample rate of the pcm_24000 output format in API
 DEFAULT_MODEL = "eleven_v4"
 MAX_ATTEMPTS = 5  # total sends of one request, counting the first; only 429s use the rest
 TIMEOUT_S = 300
@@ -144,6 +145,10 @@ def make(cast: dict, ctx: dict):
             raise EngineError(f"elevenlabs cast entry '{spk}' missing voice_id")
 
     sr = ctx["sr"]
+    if sr != OUTPUT_SR:
+        raise EngineError(f"audio.sampleRate is {sr}, but the elevenlabs engine renders at a "
+                          f"fixed {OUTPUT_SR} (pcm_{OUTPUT_SR}); set audio.sampleRate to "
+                          f"{OUTPUT_SR}")
     el_cfg = ((ctx.get("cfg") or {}).get("audio") or {}).get("elevenlabs") or {}
     dictionary = el_cfg.get("pronunciationDictionary")
     locators = None

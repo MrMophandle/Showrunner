@@ -106,6 +106,14 @@ def test_cast_entry_without_voice_id_raises(env):
         el.make({"narrator": {"voice_id": ""}}, ctx())
 
 
+def test_show_sample_rate_other_than_24000_raises_before_any_transport_call(env, monkeypatch):
+    fake = install(monkeypatch, (200, {}, canned()))
+    with pytest.raises(engines.EngineError, match="44100") as err:
+        el.make(CAST, {"base": ".", "sr": 44100, "cfg": {}})
+    assert "24000" in str(err.value)
+    assert fake.calls == []
+
+
 # (c) billing safety: only 429 is re-sent
 
 def test_429_then_200_sends_exactly_twice_and_honours_retry_after(env, monkeypatch):
