@@ -13,7 +13,8 @@
       gain_db is refused, before anything is rendered, unless --force.
   elevenlabs-setup.py recast --mapping Canon/recast-2026-12-12.json [--dry-run]
       Rewrite each mapped seat's voice block to {voice_id, model?, direction, fx?, gain_db?,
-      status: "LOCKED"}, dropping ref, ref_text, speed, temperature and any other leftover key.
+      status: "LOCKED"}, dropping ref, ref_text, speed and temperature; every other key of the
+      existing block (fx, gain_db, registers, note, ...) is kept as is.
 
 Every subcommand takes --show-root <path> (default: the working directory) and, where it calls
 the API, reads ELEVENLABS_API_KEY from the environment. Only calibrate and the dictionary POST
@@ -171,15 +172,17 @@ def cmd_calibrate(args, cfg, root) -> None:
 
 # ---- recast ---------------------------------------------------------------------------------
 
+RETIRED_KEYS = ("ref", "ref_text", "speed", "temperature")
+
+
 def _recast_block(old: dict, entry: dict) -> dict:
-    block = {"voice_id": entry["voice_id"]}
+    """Copy the existing block, drop the four retired keys, then set what the mapping owns.
+    Everything else (fx, gain_db, registers, note, future keys) survives untouched."""
+    block = {k: v for k, v in old.items() if k not in RETIRED_KEYS}
+    block["voice_id"] = entry["voice_id"]
     if entry.get("model"):
         block["model"] = entry["model"]
     block["direction"] = entry.get("direction") or old.get("direction", "")
-    if old.get("fx"):
-        block["fx"] = old["fx"]
-    if "gain_db" in old:
-        block["gain_db"] = old["gain_db"]
     block["status"] = "LOCKED"
     return block
 

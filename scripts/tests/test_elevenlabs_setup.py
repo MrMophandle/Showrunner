@@ -45,7 +45,7 @@ OLD_DIRECTION_CLERK = "A brisk human woman in her thirties."
 
 def voice(direction="A voice.", **extra):
     return {"ref": "Production/voice-refs/x.wav", "ref_text": "hello", "direction": direction,
-            "speed": 1.0, "temperature": 0.7, "status": "LOCKED", "note": "kept? no", **extra}
+            "speed": 1.0, "temperature": 0.7, "status": "LOCKED", **extra}
 
 
 @pytest.fixture
@@ -53,7 +53,8 @@ def show(tmp_path, monkeypatch):
     shutil.copy(FIXTURES_DIR / "showrunner.json", tmp_path / "showrunner.json")
     (tmp_path / "Canon").mkdir()
     index = {"cast": {
-        "sable": {"name": "Sable", "voice": voice("Low drawl.")},
+        "sable": {"name": "Sable", "voice": voice("Low drawl.", registers={"calm": "Soft."},
+                                                  note="filed")},
         "remo": {"name": "Remo", "voice": voice("Flat monotone.", fx="highpass=f=300")},
         "filing-clerk": {"name": "Filing Clerk", "voice": voice(OLD_DIRECTION_CLERK, fx=None)},
         "the-mute": {"name": "The Mute", "voice": voice("Dry.", gain_db=-1.0)},
@@ -85,7 +86,8 @@ def test_recast_rewrites_blocks_and_drops_retired_keys(show):
     run(show, "recast", "--mapping", "Canon/recast.json")
     cast = read_index(show)
     sable = cast["sable"]["voice"]
-    assert sable == {"voice_id": "ID_SABLE", "direction": "Low drawl.", "status": "LOCKED"}
+    assert sable == {"voice_id": "ID_SABLE", "direction": "Low drawl.", "status": "LOCKED",
+                     "registers": {"calm": "Soft."}, "note": "filed"}
     for seat in ("sable", "remo", "filing-clerk", "the-mute"):
         for dead in ("ref", "ref_text", "speed", "temperature"):
             assert dead not in cast[seat]["voice"]
@@ -98,12 +100,12 @@ def test_recast_rewrites_blocks_and_drops_retired_keys(show):
     assert cast["iss-kar"]["voice"] is None  # seats outside the mapping are untouched
 
 
-def test_recast_direction_override_and_null_fx_dropped(show):
+def test_recast_direction_override_and_null_fx_kept(show):
     run(show, "recast", "--mapping", "Canon/recast.json")
     clerk = read_index(show)["filing-clerk"]["voice"]
     assert clerk["direction"] == "A calm clerk."
     assert clerk["voice_id"] == "ID_CLERK"
-    assert "fx" not in clerk  # a null fx is not carried
+    assert clerk["fx"] is None  # keys recast does not own survive verbatim
 
 
 def test_recast_dry_run_writes_nothing_and_prints_summary(show, capsys):
