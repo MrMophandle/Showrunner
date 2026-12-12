@@ -17,12 +17,19 @@ import soundfile as sf
 from lib import engines
 from lib import showconfig as sc
 
-def trim(a: np.ndarray, sr: int) -> np.ndarray:
+def trim(a: np.ndarray, sr: int, pad_s: float = 0.03) -> np.ndarray:
     idx = np.where(np.abs(a) > 0.01)[0]  # ~-40 dBFS
     if not len(idx):
         return a
-    pad = int(sr * 0.03)
+    pad = int(sr * pad_s)
     return a[max(0, idx[0] - pad):min(len(a), idx[-1] + pad)]
+
+def apply_gain(a: np.ndarray, cast_entry: dict) -> np.ndarray:
+    """Per-voice loudness trim: the cast entry's optional gain_db (written by calibrate).
+    A missing key returns the array unchanged, not a near-1 multiply."""
+    if "gain_db" not in cast_entry:
+        return a
+    return a * 10 ** (float(cast_entry["gain_db"]) / 20)
 
 def main() -> None:
     # The engine runs this with the show root as the working directory; --show-root <path> is for
@@ -71,7 +78,10 @@ def main() -> None:
                     )
                     arr, _ = sf.read(f"{td}/b.wav")
                     arr = np.asarray(arr, dtype=np.float64)
-            arr = trim(arr, sr)
+            # Gain lands after the fx chain (calibration measures through it), before trim.
+            arr = apply_gain(arr, c)
+            # ElevenLabs renders carry no breath/room padding, so a 30 ms pad clips soft onsets.
+            arr = trim(arr, sr, pad_s=0.10 if engine == "elevenlabs" else 0.03)
             sf.write(out, arr, sr)
         dur = sf.info(out).duration
         manifest.append({"i": i, "speaker": spk, "duration_s": round(dur, 3),
