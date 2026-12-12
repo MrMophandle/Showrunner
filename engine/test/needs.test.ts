@@ -209,6 +209,28 @@ describe("missingRefs", () => {
     ]);
   });
 
+  it("passes a LOCKED ElevenLabs seat with a voice_id and no ref, and keeps the WAV demand for a block without one", async () => {
+    // Final review C1 (spec 2026-12-12): `elevenlabs-setup.py recast` rewrites every voice block to
+    // {voice_id, status: "LOCKED", ...} and drops `ref`, so a WAV demand on every speaking seat would
+    // stop every episode at refs-ready. A non-empty `voice_id` is the whole voice; a blank one is not.
+    const { root, w } = await show1();
+    await w("Episodes/s02e01/outline.md", "## Cast\n- Vale (recurring, speaks)\n");
+    const index = JSON.parse(await readFile(path.join(root, "Canon/cast.json"), "utf8")) as { audio: Record<string, unknown>; cast: Record<string, Record<string, unknown>> };
+    index.audio = { engine: "elevenlabs" };
+    index.cast["vale"] = { ...index.cast["vale"], voice: { voice_id: "abc123", direction: "d", status: "LOCKED" } };
+    await w("Canon/cast.json", JSON.stringify(index));
+    expect(await missingRefs(root, "s02e01", show)).toEqual([]);
+    await w("Episodes/s02e01/premise.md", "A week.");
+    expect(await episodeNeeds(root, "s02e01", show)).toEqual({ ideaMissing: false, refsMissing: false, imagesMissing: false });
+    // A blank voice_id is not a voice: the block falls back to the cloned-reference check.
+    index.cast["vale"] = { ...index.cast["vale"], voice: { voice_id: "  ", direction: "d", status: "LOCKED" } };
+    await w("Canon/cast.json", JSON.stringify(index));
+    expect(await missingRefs(root, "s02e01", show)).toEqual([
+      "Vale: voice WAV missing at (no ref) (Canon/cast.json key vale)",
+    ]);
+    expect((await episodeNeeds(root, "s02e01", show)).refsMissing).toBe(true);
+  });
+
   it("finds a speaking guest's entry under the index's own key, and names the missing cast section", async () => {
     const { root, w } = await show1();
     // "Dock Hand Pim" is how the outline names him and `pim` is how the index files him, which is

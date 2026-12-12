@@ -173,7 +173,7 @@ describe("episodePipeline", () => {
       return step!.derived!;
     };
     const root = await mkdtemp(path.join(tmpdir(), "show-"));
-    expect(await derivedOf("tts-generate")(root)).toEqual(["Production/s02e01/audio/segments", "Production/s02e01/audio/manifest.json"]);
+    expect(await derivedOf("tts-generate")(root)).toEqual(["Production/s02e01/audio/segments", "Production/s02e01/audio/manifest.json", "Production/s02e01/audio/qc-credits.json"]);
     expect(await derivedOf("audio-mix")(root)).toEqual(["Production/s02e01/audio/HarborLight S02E01.wav"]);
     for (const id of ["image-sheet", "image-sheet-final"]) {
       expect(await derivedOf(id)(root)).toEqual(["Production/s02e01/images/IMAGE-SHEET.md"]);

@@ -4,7 +4,9 @@ import { resolveShowPath, type ShowConfig } from "./show-config.js";
 
 /** The show's one record of who has a sheet, a face and a voice: `Canon/cast.json` (spec
  *  2026-10-31 §1.2). Keys are `slugName(name)`; `the-<slug>` is accepted on read. */
-export interface CastVoice { ref: string; ref_text: string; direction: string; fx?: string | null; speed?: number; status: string; note?: string }
+/** `ref` and `ref_text` describe a cloned (qwen3) voice; an ElevenLabs seat carries `voice_id` and,
+ *  after `elevenlabs-setup.py recast`, no `ref` at all (spec 2026-12-12). */
+export interface CastVoice { ref: string; ref_text: string; direction: string; fx?: string | null; speed?: number; status: string; note?: string; voice_id?: string }
 export interface CastFace { ref?: string; gallery?: string[]; locked?: string }
 export interface CastEntry {
   name: string; kind: string; speaks: boolean; silent?: boolean; debut?: string; sheet?: string;
