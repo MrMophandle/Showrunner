@@ -92,6 +92,65 @@ def test_it_reports_progress_in_segments(show_root: Path) -> None:
     ]
 
 
+def _elevenlabs_episode(show_root: Path, cast: dict) -> None:
+    (show_root / "Canon").mkdir(parents=True, exist_ok=True)
+    (show_root / "Canon/voice-registry.md").write_text(REGISTRY, encoding="utf-8")
+    doc = {"engine": "elevenlabs", "cast": cast, "segments": GOOD}
+    out = show_root / "Production/ep01/tts-script.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_an_elevenlabs_cast_entry_without_a_voice_id_fails_naming_the_speaker(show_root: Path) -> None:
+    _elevenlabs_episode(show_root, {"narrator": {"voice_id": "v-narr"}, "Maeve": {"direction": "dry"}})
+    done = _run(show_root, "ep01")
+    assert done.returncode != 0
+    assert "FAIL  cast 'Maeve' missing 'voice_id'" in done.stdout
+    assert "'narrator'" not in done.stdout
+
+
+def test_an_elevenlabs_cast_with_voice_ids_and_no_refs_passes(show_root: Path) -> None:
+    _elevenlabs_episode(show_root, {
+        "narrator": {"voice_id": "v-narr", "gain_db": -1.5},
+        "Maeve": {"voice_id": "v-maeve", "model": "eleven_multilingual_v2"},
+    })
+    done = _run(show_root, "ep01")
+    assert done.returncode == 0, done.stdout + done.stderr
+    result = _result(done.stdout)
+    assert result.startswith("MANIFEST_OK elevenlabs:"), result
+
+
+def test_an_elevenlabs_model_that_is_present_must_be_a_non_empty_string(show_root: Path) -> None:
+    _elevenlabs_episode(show_root, {
+        "narrator": {"voice_id": "v-narr", "model": ""},
+        "Maeve": {"voice_id": "v-maeve", "model": 3},
+    })
+    done = _run(show_root, "ep01")
+    assert done.returncode != 0
+    assert "FAIL  cast 'narrator' model must be a non-empty string" in done.stdout
+    assert "FAIL  cast 'Maeve' model must be a non-empty string" in done.stdout
+
+
+def test_a_non_string_voice_id_fails(show_root: Path) -> None:
+    _elevenlabs_episode(show_root, {"narrator": {"voice_id": 7}, "Maeve": {"voice_id": "  "}})
+    done = _run(show_root, "ep01")
+    assert done.returncode != 0
+    assert "cast 'narrator' missing 'voice_id'" in done.stdout
+    assert "cast 'Maeve' missing 'voice_id'" in done.stdout
+
+
+def test_a_qwen3_cast_entry_without_refs_still_fails(show_root: Path) -> None:
+    _episode(show_root, GOOD, ("narrator", "Maeve"))
+    out = show_root / "Production/ep01/tts-script.json"
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    doc["cast"]["Maeve"] = {"voice_id": "v-maeve", "direction": "dry"}
+    out.write_text(json.dumps(doc), encoding="utf-8")
+    done = _run(show_root, "ep01")
+    assert done.returncode != 0
+    assert "FAIL  cast 'Maeve' missing 'ref'" in done.stdout
+    assert "FAIL  cast 'Maeve' missing 'ref_text'" in done.stdout
+
+
 def test_a_gap_over_the_shows_ceiling_fails_with_the_ceiling_named(show_root: Path) -> None:
     bad = [dict(GOOD[0]), dict(GOOD[1], gap_before=6.0)]
     _episode(show_root, bad, ("narrator", "Maeve"))
