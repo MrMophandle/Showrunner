@@ -29,6 +29,18 @@ def test_corrupt_ledger_loads_as_zero(tmp_path):
     assert json.load(open(tmp_path / "audio/qc-credits.json")) == {"spent": 10.0}
 
 
+def test_corrupt_ledger_warns_on_stderr(tmp_path, capsys):
+    os.makedirs(tmp_path / "audio")
+    (tmp_path / "audio/qc-credits.json").write_text("{trunc")
+    qcledger.spend(str(tmp_path), 10.0, 100.0)
+    assert "qc-credits.json unreadable; resetting episode QC spend to 0" in capsys.readouterr().err
+
+
+def test_absent_ledger_does_not_warn(tmp_path, capsys):
+    qcledger.spend(str(tmp_path), 10.0, 100.0)
+    assert capsys.readouterr().err == ""
+
+
 def test_zero_cap_refuses_everything_and_writes_nothing(tmp_path):
     assert qcledger.spend(str(tmp_path), 1.0, 0.0) is False
     assert not os.path.exists(tmp_path / "audio/qc-credits.json")

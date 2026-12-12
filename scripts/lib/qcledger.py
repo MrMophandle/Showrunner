@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 
 def _path(base: str) -> str:
@@ -16,10 +17,17 @@ def _path(base: str) -> str:
 
 def _load(base: str) -> float:
     """Credits spent so far; a missing or corrupt ledger reads as zero."""
+    path = _path(base)
+    if not os.path.exists(path):
+        return 0.0
     try:
-        with open(_path(base), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return float(json.load(f)["spent"])
     except (OSError, ValueError, KeyError, TypeError):
+        # Reset on purpose (a lost ledger must not brick QC), but say so: credits already billed
+        # are forgotten, so the cap may under-count.
+        print("qcledger: qc-credits.json unreadable; resetting episode QC spend to 0 "
+              "(cap may under-count)", file=sys.stderr)
         return 0.0
 
 
