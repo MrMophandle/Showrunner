@@ -62,15 +62,20 @@ def prepare_text(text: str, delivery: str | None, model: str) -> str:
     return f"{tag} {text}"
 
 
-def transport(url: str, body: dict, headers: dict) -> tuple[int, dict, bytes]:
-    """POST body as JSON once and return (status, lowercased response headers, body bytes).
+def transport(url: str, body: dict | None, headers: dict,
+              method: str | None = None) -> tuple[int, dict, bytes]:
+    """Send one request and return (status, lowercased response headers, body bytes).
 
-    An HTTP error status is returned, not raised, so the caller alone decides about re-sending.
-    A network fault raises EngineError: the request may have reached the API and billed, so it
-    is never re-sent automatically. Tests replace this function; they never reach the network.
+    The method defaults to POST when body is given (sent as JSON) and GET when body is None;
+    the synth path passes three arguments and so always POSTs. An HTTP error status is returned,
+    not raised, so the caller alone decides about re-sending. A network fault raises EngineError:
+    the request may have reached the API and billed, so it is never re-sent automatically. Tests
+    replace this function; they never reach the network.
     """
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers,
-                                 method="POST")
+    if method is None:
+        method = "POST" if body is not None else "GET"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
             return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
