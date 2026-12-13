@@ -97,6 +97,7 @@ export function buildShowConfig(id: ShowIdentity, cast: string[]): Record<string
       sceneTransitionGapSeconds: 3.5,
       sceneTransitionGapMaxSeconds: 4.0,
       authoredPauseRangeSeconds: [0.2, 3.5],
+      qcRerenderCreditCap: 1000,
       narratorSpeakerKey: "narrator",
       mainCast: ["narrator", ...cast],
       voiceRefsDir: "Production/voice-refs",
