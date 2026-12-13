@@ -15,10 +15,10 @@ Apply, section by section, and flag every violation:
 - `## Rules of voice` of `Canon/style-guide.md` — one flag per rule broken.
 - `## Cadence` of `Canon/style-guide.md` — the rhythm, and whatever that
   section allows to break it.
-- `## Character voices` of `Canon/style-guide.md` — voice drift in any
-  character who has a registered voice.
 - Endings: every scene must end on the kind of button the style guide
   describes, never on a flourish the guide refuses.
+Per-character voice at line level belongs to dialogue-check, not to you:
+never flag a quoted line for fitting or failing its speaker.
 
 Also enforce the RETENTION CONTRACT — `## The retention contract` of
 `Canon/style-guide.md`, BINDING (the ear decides what to retain by how

@@ -19,7 +19,7 @@ import type { Executors, Pipeline, ScriptStep } from "../src/steps.js";
  *  synthetic step ids and a gate sentence held in a test constant — which is the right fixture for
  *  "what does the step do" and the wrong one for "does the episode's write phase actually go round".
  *  This file asserts the second question with nothing synthetic in the way: `episodePipeline`'s own
- *  eleven-id reset batch, its real step ids, the real `createAgentExecutor` rendering real prompt
+ *  twelve-id reset batch, its real step ids, the real `createAgentExecutor` rendering real prompt
  *  files from the show's prompts directory, and the gate message rendered through
  *  `createGateMessageRenderer` from a `script-gate.gate.md` copied from the shipped template.
  *
@@ -48,13 +48,13 @@ const show: ShowConfig = {
 const EP = "s02e01";
 const RUN = "r1";
 
-/** The six checks, in the pipeline's own declaration order. `canon-review-script` is the seventh
+/** The seven checks, in the pipeline's own declaration order. `canon-review-script` is the eighth
  *  panel member and is kept apart because its verdict carries `deviations`, which the canon ledger
  *  step reads out of it. */
-const CHECKS = ["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check"] as const;
+const CHECKS = ["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check"] as const;
 const PANEL = ["canon-review-script", ...CHECKS] as const;
 
-/** The eleven ids a red round invalidates, in the order `episodePipeline` declares them — the ten
+/** The twelve ids a red round invalidates, in the order `episodePipeline` declares them — the eleven
  *  the script gate's own rejection closure already re-ran, plus the panel itself. The exercise
  *  asserts the batch equals this list rather than counting it, so a pipeline edit that drops a step
  *  out of the round fails here by name. */
@@ -64,13 +64,13 @@ const RESETS = [
 ] as const;
 
 /** What each reviewer call costs and what the one revision costs, in US dollars. Two figures rather
- *  than seven so the arithmetic in the assertions is legible: round 1 is seven reviewer calls, the
- *  whole loop is fourteen reviewer calls plus one revision, and the panel sums them by session
+ *  than eight so the arithmetic in the assertions is legible: round 1 is eight reviewer calls, the
+ *  whole loop is sixteen reviewer calls plus one revision, and the panel sums them by session
  *  maximum. */
 const REVIEWER_COST = 0.8666;
 const REVISE_COST = 3.2348;
-const ROUND_1_COST = 6.0662; // 7 × 0.8666
-const GREEN_COST = 15.3672; // 14 × 0.8666 + 3.2348
+const ROUND_1_COST = 6.9328; // 8 × 0.8666
+const GREEN_COST = 17.1004; // 16 × 0.8666 + 3.2348
 
 /** The prompt files the exercise writes into the show, one per step that actually runs. Each begins
  *  with a `STEP <id>` line, which is how the scripted `query` tells which step it is answering: the
@@ -85,7 +85,7 @@ Round {{round.n}} of the panel, \${{round.costUsd}} spent so far.
 {{prior.${id}}}
 `;
 
-/** The writer's prompt, in the shape `tools/templates/prompts/revise.md` ships: all seven verdicts
+/** The writer's prompt, in the shape `tools/templates/prompts/revise.md` ships: all eight verdicts
  *  read as `{{prior.<id>}}` — never `{{results.<id>}}`, which the round's reset has already deleted —
  *  and the writer's own last round report, which is absent until round 3 because round 1 bypasses
  *  this step. */
@@ -265,7 +265,7 @@ const startedAt = (events: Event[], stepId: string, n: number) =>
   events.reduce<number[]>((acc, e, i) => (e.kind === "step_started" && e.stepId === stepId ? [...acc, i] : acc), [])[n - 1] ?? -1;
 
 describe("the write phase, run until green", () => {
-  it("walks two rounds — red panel, the eleven resets, one fresh revision, green panel — and opens the script gate on round 2", async () => {
+  it("walks two rounds — red panel, the twelve resets, one fresh revision, green panel — and opens the script gate on round 2", async () => {
     const { log, calls, scriptCalls, go } = await setup();
     const r = await go();
     const events = await log.read();
@@ -292,7 +292,7 @@ describe("the write phase, run until green", () => {
     // ahead anyway: an unknown quota is never a stop.
     expect("weeklyUtilization" in round[0]!).toBe(false);
     // The verdicts the next round's prompts read back. The event is keyed on **every** reset step
-    // whose result the run had, which is wider than the seven panel members: the hand-edit guard's
+    // whose result the run had, which is wider than the eight panel members: the hand-edit guard's
     // JSON record and the canon ledger's result line are in there too, so the event is a record of
     // the round and not a board of verdicts alone. `revise` is absent because round 1 bypassed it —
     // from round 2 on its own round report rides here, which is what lets the writer be shown what
@@ -305,11 +305,11 @@ describe("the write phase, run until green", () => {
     expect(verdicts["flow-check"]).toMatchObject({ pass: true });
     expect(verdicts["hand-edits-script"]).toBe(JSON.stringify({ handEdited: [] }));
 
-    // The eleven: every id the panel declares, in declaration order, its own among them, each signed
+    // The twelve: every id the panel declares, in declaration order, its own among them, each signed
     // with the round so a crashed run can tell which batch it owed.
     expect(resetsBy(events, "panel:panel:round-1")).toEqual([...RESETS]);
 
-    // ── round 2: hand edits, then the writer, then the panel's seven ────────────────────────────
+    // ── round 2: hand edits, then the writer, then the panel's eight ────────────────────────────
     expect(startedAt(events, "hand-edits-script", 2)).toBeLessThan(startedAt(events, "revise", 1));
     expect(startedAt(events, "revise", 1)).toBeLessThan(startedAt(events, "tone-check", 2));
     // One fresh writer call for the round: one query, nothing resumed.

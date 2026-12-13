@@ -35,10 +35,10 @@ describe("episodePipeline", () => {
     expect(p.name).toBe(EPISODE_PIPELINE_NAME);
     expect(() => orderSteps(p)).not.toThrow();
     expect(() => validateStageMap(EPISODE_STAGE_MAP, p)).not.toThrow();
-    expect(p.steps).toHaveLength(65);
+    expect(p.steps).toHaveLength(66);
   });
 
-  it("runs the review round in the order the reset depends on: hand edits, the revision, the panel's seven, the panel, the gate", () => {
+  it("runs the review round in the order the reset depends on: hand edits, the revision, the panel's eight, the panel, the gate", () => {
     // The order is not decoration: `orderSteps` prefers declaration order among ready steps, and
     // this sequence is what puts the writer's revision between the reset and the reviewers on every
     // restarted pass. The reviewers depend on `revise` as well as on `draft` so that the console's
@@ -47,7 +47,7 @@ describe("episodePipeline", () => {
     const order = orderSteps(p).map((s) => s.id);
     const index = (id: string) => order.indexOf(id);
     expect(index("hand-edits-script")).toBeLessThan(index("revise"));
-    for (const id of ["canon-review-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check"]) {
+    for (const id of ["canon-review-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check"]) {
       expect(index("revise"), id).toBeLessThan(index(id));
       expect(index(id), id).toBeLessThan(index("panel"));
     }
@@ -56,14 +56,14 @@ describe("episodePipeline", () => {
     expect(by.get("revise")?.dependsOn).toEqual(["hand-edits-script"]);
     expect(by.get("tone-check")?.dependsOn).toEqual(["draft", "revise"]);
     expect(by.get("script-gate")?.dependsOn).toEqual(["panel", "canon-ledger-script"]);
-    // The round the panel resets is the ten steps the script gate's own rejection closure already
-    // re-ran (inventory J-01), and the panel itself — the eleventh — which is what makes it
-    // evaluate the re-run verdicts rather than keep its own.
+    // The round the panel resets is the eleven steps the script gate's own rejection closure already
+    // re-ran (inventory J-01, measured as ten before dialogue-check joined), and the panel itself —
+    // the twelfth — which is what makes it evaluate the re-run verdicts rather than keep its own.
     const panel = by.get("panel");
     expect(panel?.kind).toBe("panel");
     if (panel?.kind !== "panel") return;
-    expect(panel.reviewers).toEqual(["canon-review-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check"]);
-    expect(panel.resets).toEqual(["hand-edits-script", "revise", "canon-review-script", "canon-ledger-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "panel"]);
+    expect(panel.reviewers).toEqual(["canon-review-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check"]);
+    expect(panel.resets).toEqual(["hand-edits-script", "revise", "canon-review-script", "canon-ledger-script", "tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check", "panel"]);
     expect(panel.dependsOn).toEqual(panel.reviewers);
     // And the revision runs only from round 2 on: round 1 is the pass with no panel_round in the
     // log, where `when` is false and the step is bypassed.
@@ -306,6 +306,7 @@ describe("episodePipeline", () => {
     }
     expect(inputsOf("draft")).toContain("Canon/cast.json");
     expect(inputsOf("character-check")).toContain("Canon/cast.json");
+    expect(inputsOf("dialogue-check")).toContain("Canon/cast.json");
   });
 
   it("runs scripts through uv against the engine's scripts project, with the episode id first", () => {
@@ -386,7 +387,7 @@ export function fakeExecutors(root: string, knobs: { failOnce?: Set<string>; rev
         await w(`Episodes/${ep}/script.md`, `${prior}## SCENE ${scenes}\nprose\n`);
         return { ok: true, text: scenes >= 3 ? "DRAFT_COMPLETE" : "wrote a scene", toolCalls: 5 };
       }
-      case "tone-check": case "flow-check": case "character-check": case "structure-check": case "environment-check": case "repetition-check":
+      case "tone-check": case "flow-check": case "character-check": case "structure-check": case "environment-check": case "repetition-check": case "dialogue-check":
         return { ok: true, text: "", toolCalls: 2, verdict: pass("PASSED") };
       // One fresh call per round now, under the step's own id: the `revise` loop and its
       // `revise-body` are gone, and the panel decides whether the revision landed (Plan J).
@@ -472,13 +473,13 @@ describe("the episode pipeline, walked", () => {
     expect(calls.filter((c) => c === "draft-body")).toHaveLength(3);
     const drafted = (await log.read()).filter((e) => e.kind === "step_progress" && e.stepId === "draft").map((e) => e.payload["done"]);
     expect(drafted).toEqual([1, 2, 3]);
-    // a rejection: the fix agent edits the script, then the hand-edit guard and the six reviewers run again before the gate reopens
+    // a rejection: the fix agent edits the script, then the hand-edit guard and the seven reviewers run again before the gate reopens
     const before = calls.length;
     await answer("script-gate", false, "scene two is flat");
     expect(await go()).toMatchObject({ status: "waiting", gate: { stepId: "script-gate", attempt: 2 } });
     const rerun = calls.slice(before);
     expect(rerun[0]).toBe("script-gate-fix");
-    expect(rerun).toEqual(expect.arrayContaining(["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check"]));
+    expect(rerun).toEqual(expect.arrayContaining(["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check"]));
     expect(rerun).not.toContain("draft-body");
     expect(rerun).toContain("canon-review-script"); // downstream of hand-edits-script, so it re-runs with the rejection note in scope (F-08)
     // `calls` holds only script and agent steps, and hand-edits-script is a guard, so the order of

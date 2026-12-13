@@ -133,6 +133,11 @@
       "verdict": "DRAFT PASSED",
       "issues": []
     },
+    "dialogue-check": {
+      "pass": true,
+      "verdict": "DRAFT PASSED",
+      "issues": []
+    },
     "environment-check": {
       "pass": true,
       "verdict": "DRAFT PASSED",
@@ -269,6 +274,31 @@
         "resolved": [],
         "unresolved": []
       }
+    },
+    "dialogue-check": {
+      "pass": false,
+      "verdict": "DRAFT FAILED",
+      "issues": [
+        {
+          "id": "dlg-1",
+          "kind": "violation",
+          "law": "Canon/characters/The Warden/the-warden.md:## Speech tells",
+          "line": "Scene Four, the quay bench — line 219",
+          "quote": "Oh, I couldn't possibly say, could I?",
+          "text": "The Warden answers a direct question with a rhetorical deflection; his sheet says he answers plainly or not at all."
+        }
+      ],
+      "notes": [],
+      "prior": {
+        "resolved": [],
+        "unresolved": []
+      },
+      "spent": [
+        {
+          "id": "dlg-1",
+          "line": "Scene Four, the quay bench — line 219"
+        }
+      ]
     },
     "revise": "## Changed\nScene Four, the quay bench — the 41-word sentence is two sentences now, and the third clause is its own short line.\nScene Six, the slipway — one of the four \"the way X did Y\" constructions rewritten as a plain declarative.\nScene Nine, the harbour wall — two more of them rewritten; the Warden's seal-reading simile kept.\n\n## Deliberate exceptions\ntone-2 — Canon/style-guide.md:64, the clause that licenses a knowing break: Vale's three-word entrance is the point of the scene, and the break is on purpose.\nrep-1 — outranked by tone-1 under the precedence rule: the tide-line simile the repetition finding asks me to keep is the one tone-1 asks me to cut, and tone-1 cites a law and a line.",
     "hand-edits-script": "{\"handEdited\": []}"

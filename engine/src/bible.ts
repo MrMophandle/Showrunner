@@ -66,7 +66,7 @@ export const REQUIRED_SECTIONS: readonly RequiredSection[] = [
   { file: "Canon/style-guide.md", heading: "The retention contract", readBy: "draft.md, script-gate.reject.md, tone-check.md" },
   { file: "Canon/style-guide.md", heading: "Rules of voice", readBy: "draft.md, repetition-check.md, tone-check.md" },
   { file: "Canon/style-guide.md", heading: "Cadence", readBy: "flow-check.md, tone-check.md" },
-  { file: "Canon/style-guide.md", heading: "Character voices", readBy: "character-check.md, tone-check.md" },
+  { file: "Canon/style-guide.md", heading: "Character voices", readBy: "character-check.md, dialogue-check.md" },
   { file: "Canon/style-guide.md", heading: "Register sample", readBy: "draft.md, tone-check.md (when no script exists yet)" },
   { file: "Canon/episode-formula.md", heading: "Target", readBy: "outline.md, outline-gate.reject.md" },
   { file: "Canon/episode-formula.md", heading: "Beats", readBy: "outline.md, flow-check.md" },

@@ -14,11 +14,15 @@ Character fidelity: {{prior.character-check}}
 Environment (`## Environment rules` of `Canon/technology.md`): {{prior.environment-check}}
 Structure (causality/ending): {{prior.structure-check}}
 Repetition (tics/echoes/stock phrasing): {{prior.repetition-check}}
+Dialogue (speech fit): {{prior.dialogue-check}}
 
 The `deviations` list is the showrunner's own and is not yours to fix — work
 only the `issues` list. A deviation is logged to the canon ledger, not revised.
 A reviewer's `notes` are preferences and fail nothing: take what improves the
 script and leave the rest. Only an `issues` entry has to be answered.
+A dialogue `violation` is fixed only when the cited speech rule is satisfied;
+a dialogue `generic` finding asks for one rewrite toward the cited tell — the
+finding never supplies the line, and the line is yours to write.
 
 ## Your last round
 The report you ended your previous revision of this script with, or the word

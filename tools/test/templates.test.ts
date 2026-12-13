@@ -116,14 +116,22 @@ describe("the prompt templates name no retired image step and no retired rendere
   });
 });
 
-/** The six craft reviewers, whose prompts and schemas are one form. `canon-review-script` is not
+/** The seven craft reviewers, whose prompts are one form. `canon-review-script` is not
  *  among them because it is the form's source rather than a copy of it: its pass rule was already
- *  mechanical, its non-failing field is `deviations`, and its issues are strings, so the six are
- *  what this plan changed and the seventh is what they were changed to resemble. */
-const CRAFT_REVIEWERS = ["character-check", "environment-check", "flow-check", "repetition-check", "structure-check", "tone-check"] as const;
+ *  mechanical, its non-failing field is `deviations`, and its issues are strings, so the first six
+ *  are what Plan J changed and the canon review is what they were changed to resemble.
+ *  `dialogue-check` joined as the eighth panel member (the 2026-12-12 spec): its prompt holds the
+ *  same form; its schema alone is extended, which is why the one-form schema test below keeps the
+ *  classic six and pins the extension separately. */
+const CRAFT_REVIEWERS = ["character-check", "dialogue-check", "environment-check", "flow-check", "repetition-check", "structure-check", "tone-check"] as const;
 
-/** Every reviewer the panel reads a verdict from: the six plus the canon review. Each renders its
- *  own prior verdict, and the writer renders all seven. */
+/** The six whose schemas are literally one shape — every craft reviewer but dialogue-check, whose
+ *  verdict carries `kind` and `quote` on each issue and a cumulative top-level `spent` array,
+ *  because its convergence memory rides inside the verdict itself. */
+const CLASSIC_SCHEMA_REVIEWERS = CRAFT_REVIEWERS.filter((id) => id !== "dialogue-check");
+
+/** Every reviewer the panel reads a verdict from: the seven plus the canon review. Each renders its
+ *  own prior verdict, and the writer renders all eight. */
 const PANEL = [...CRAFT_REVIEWERS, "canon-review-script"] as const;
 
 async function promptText(name: string): Promise<string> {
@@ -143,7 +151,7 @@ describe("the panel's reviewers pass only on an empty issue list and judge their
    *  reach differently on identical text — and a loop with no round cap built on that cannot be
    *  argued to terminate. The rules below are the convergence argument, written where the model
    *  reads them. */
-  it("each of the six states the mechanical pass rule, the citation format and the non-failing field", async () => {
+  it("each craft reviewer states the mechanical pass rule, the citation format and the non-failing field", async () => {
     const missing: string[] = [];
     for (const id of CRAFT_REVIEWERS) {
       const text = flat(await promptText(id));
@@ -183,7 +191,7 @@ describe("the panel's reviewers pass only on an empty issue list and judge their
     expect(bad).toEqual([]);
   });
 
-  it("each of the six carries the round-2 rule and accounts for every prior issue by id", async () => {
+  it("each craft reviewer carries the round-2 rule and accounts for every prior issue by id", async () => {
     const missing: string[] = [];
     for (const id of CRAFT_REVIEWERS) {
       const text = flat(await promptText(id));
@@ -246,13 +254,13 @@ describe("the panel's reviewers pass only on an empty issue list and judge their
     expect(bad).toEqual([]);
   });
 
-  it("the six schemas are one form: ids on the issues, notes beside them, the prior accounted for", async () => {
+  it("the six classic schemas are one form: ids on the issues, notes beside them, the prior accounted for", async () => {
     interface ReviewerSchema {
       properties: Record<string, { properties?: Record<string, unknown>; items?: { properties?: Record<string, unknown>; required?: string[] } }>;
       required: string[];
     }
     const shapes: Record<string, unknown> = {};
-    for (const id of CRAFT_REVIEWERS) {
+    for (const id of CLASSIC_SCHEMA_REVIEWERS) {
       const schema = JSON.parse(await readFile(path.join(PROMPTS, `${id}.schema.json`), "utf8")) as ReviewerSchema;
       const issues = schema.properties["issues"];
       shapes[id] = {
@@ -272,7 +280,28 @@ describe("the panel's reviewers pass only on an empty issue list and judge their
       issueRequired: ["id", "law", "line", "text"],
       prior: ["resolved", "unresolved"],
     };
-    expect(shapes).toEqual(Object.fromEntries(CRAFT_REVIEWERS.map((id) => [id, form])));
+    expect(shapes).toEqual(Object.fromEntries(CLASSIC_SCHEMA_REVIEWERS.map((id) => [id, form])));
+  });
+
+  it("dialogue-check's schema is the house form extended: kind and quote on each issue, the spent list beside the prior", async () => {
+    // The extension is the convergence design (the 2026-12-12 spec §3): `quote` is how the next
+    // round detects the flagged text changed, `kind` separates the rule-break from the taste call,
+    // and `spent` is the verdict's own cross-round memory — `{{prior.<id>}}` carries only the
+    // latest round, so any state that must survive longer rides inside the verdict itself.
+    interface ReviewerSchema {
+      properties: Record<string, { properties?: Record<string, unknown>; items?: { properties?: Record<string, unknown>; required?: string[] } }>;
+      required: string[];
+    }
+    const schema = JSON.parse(await readFile(path.join(PROMPTS, "dialogue-check.schema.json"), "utf8")) as ReviewerSchema;
+    expect(Object.keys(schema.properties).sort()).toEqual(["issues", "notes", "pass", "prior", "spent", "verdict"]);
+    expect([...schema.required].sort()).toEqual(["issues", "notes", "pass", "prior", "spent", "verdict"]);
+    const issues = schema.properties["issues"];
+    expect(Object.keys(issues?.items?.properties ?? {}).sort()).toEqual(["id", "kind", "law", "line", "quote", "text"]);
+    expect([...(issues?.items?.required ?? [])].sort()).toEqual(["id", "kind", "law", "line", "quote", "text"]);
+    expect(Object.keys(schema.properties["prior"]?.properties ?? {}).sort()).toEqual(["resolved", "unresolved"]);
+    const spent = schema.properties["spent"];
+    expect(Object.keys(spent?.items?.properties ?? {}).sort()).toEqual(["id", "line"]);
+    expect([...(spent?.items?.required ?? [])].sort()).toEqual(["id", "line"]);
   });
 
   it("the canon review keeps its own schema, which is the one the six were modelled on", async () => {
@@ -286,7 +315,7 @@ describe("the panel's reviewers pass only on an empty issue list and judge their
 });
 
 describe("the writer is told the precedence and reports its round", () => {
-  it("revise.md reads all seven verdicts as priors and never as step results", async () => {
+  it("revise.md reads all eight verdicts as priors and never as step results", async () => {
     // The round's order is hand-edits-script → revise → the reviewers → panel, so the revision
     // runs *after* the reset that deleted the reviewers' results and *before* they produce new
     // ones. A `{{results.tone-check}}` in this prompt is therefore a hole that fails the step on

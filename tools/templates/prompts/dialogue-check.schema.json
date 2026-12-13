@@ -1,0 +1,106 @@
+{
+  "type": "object",
+  "properties": {
+    "pass": {
+      "type": "boolean"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "DRAFT PASSED",
+        "DRAFT FAILED"
+      ]
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "violation",
+              "generic"
+            ]
+          },
+          "law": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "law",
+          "line",
+          "quote",
+          "text"
+        ]
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "prior": {
+      "type": "object",
+      "properties": {
+        "resolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "resolved",
+        "unresolved"
+      ]
+    },
+    "spent": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "line": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "line"
+        ]
+      }
+    }
+  },
+  "required": [
+    "pass",
+    "verdict",
+    "issues",
+    "notes",
+    "prior",
+    "spent"
+  ]
+}

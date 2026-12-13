@@ -51,7 +51,7 @@ describe("the read routes", () => {
     expect(res.status).toBe(200);
     const view = await res.json() as RunView;
     expect(view).toMatchObject({ episodeId: "s02e01", runId: "r1", pipeline: { name: "episode" } });
-    expect(view.steps.length).toBe(65);
+    expect(view.steps.length).toBe(66);
     expect(view.offset).toBeGreaterThan(0);
     expect((await app.request("/api/shows/show/episodes/s02e01/runs/bad.id")).status).toBe(400);
     store.close();
@@ -444,7 +444,7 @@ describe("the actions", () => {
     expect(inWindow.status).toBe(200);
     const windowView = await inWindow.json() as RunView;
     expect(windowView).toMatchObject({ episodeId: "s02e01", runId: body.runId, pipeline: { name: "episode" } });
-    expect(windowView.steps.length).toBe(65);
+    expect(windowView.steps.length).toBe(66);
     expect(windowView.steps.filter((s) => s.status === "pending").length).toBeGreaterThan(60);
 
     await waitFor(async () => (await logText(root, body.runId)).includes("run_started"), 2000);

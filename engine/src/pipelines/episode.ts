@@ -53,7 +53,7 @@ export const EPISODE_STAGE_MAP: StageMap = {
   final: "COMPLETE",
 };
 
-const REVIEWERS = ["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check"] as const;
+const REVIEWERS = ["tone-check", "flow-check", "character-check", "structure-check", "environment-check", "repetition-check", "dialogue-check"] as const;
 
 function str(v: unknown, fallback: string): string { return typeof v === "string" && v !== "" ? v : fallback; }
 function verdictField(v: unknown, key: string): unknown { return typeof v === "object" && v !== null ? (v as Record<string, unknown>)[key] : undefined; }
@@ -141,7 +141,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
 
   /** One panel member. It depends on `revise` as well as on `draft`, and that edge is load-bearing
    *  at the console's production concurrency of 7: the runner batches every ready agent step
-   *  (`runner.ts`), so without it the writer's revision and the seven reviewers would run in one
+   *  (`runner.ts`), so without it the writer's revision and the eight reviewers would run in one
    *  batch and the reviewers would read `script.md` while it was being rewritten. On round 1 `revise`
    *  is bypassed by its own `when`, and a bypassed dependency counts as satisfied, so the edge costs
    *  the first round nothing. */
@@ -208,7 +208,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       // review). `refs-ready` is the late guard — it runs after `write-commit` — and `missingRefs`
       // reports nothing at all until an outline exists, so a show that has not been migrated onto
       // `Canon/cast.json` would spend the outline agent, two human gates, the draft loop and the
-      // panel's seven before meeting a refusal the engine could make two steps in. The sentence is
+      // panel's eight before meeting a refusal the engine could make two steps in. The sentence is
       // `noCastIndexLine`'s, which is the probe's own, so the remedy is one command wherever it is
       // met. An index that is present and malformed throws out of `loadCastIndex` and the runner
       // records `guard threw: …`: a file somebody has to look at is not a file to build over.
@@ -279,7 +279,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       // One fresh writer call per round, and the round's order is why it is declared here rather
       // than after the panel: `orderSteps` prefers declaration order among ready steps, so this is
       // what puts the revision between the reset and the reviewers on every restarted pass —
-      // hand-edits-script → revise → the panel's seven → panel. On round 1 there is no `panel_round`
+      // hand-edits-script → revise → the panel's eight → panel. On round 1 there is no `panel_round`
       // in the log, `when` is false, and the step is bypassed, which is the round-1 case the old
       // `review-gate` guard's "yes"/"no" message used to express (inventory J-17).
       //
@@ -320,15 +320,17 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
     reviewer("structure-check", [`${canonDir}/story-craft.md`, `${canonDir}/episode-formula.md`, outline, script]),
     reviewer("environment-check", [script, outline, `${canonDir}/technology.md`]),
     reviewer("repetition-check", [`${canonDir}/style-guide.md`, script]),
+    reviewer("dialogue-check", [script, outline, castIndex, `${canonDir}/style-guide.md`]),
     {
       // The script gate opens only on a green panel (Ryan's ruling of 2026-10-15). Every round the
-      // seven verdicts are read here: all pass and the panel completes, so `script-gate` is reached;
-      // one fails and the round's ten steps and this step are reset, and the pass runs the revision
+      // eight verdicts are read here: all pass and the panel completes, so `script-gate` is reached;
+      // one fails and the round's eleven steps and this step are reset, and the pass runs the revision
       // and the panel again. There is no cap — the weekly quota is the only stop, and the operator's
       // Resume continues the loop.
       //
       // `resets` is the closure the script gate's own `rerunOnReject` already produced on a human
-      // rejection (inventory J-01, measured as exactly these ten), written out here plus this step,
+      // rejection (inventory J-01, measured as exactly ten before dialogue-check joined the panel
+      // in the 2026-12-12 spec), written out here plus this step,
       // because a round is a decision about which work to repeat rather than a consequence of the
       // dependency graph. `canon-ledger-script` re-runs safely: the ledger dedupes on
       // (where, deviation), which its own script says in the same words.

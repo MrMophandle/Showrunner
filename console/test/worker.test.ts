@@ -149,10 +149,10 @@ describe("the worker's concurrency", () => {
     expect(r.detail).toContain("script-gate");
     // Two at once, and never a third: the batch is capped at the concurrency it was given.
     expect(most).toBe(2);
-    // And the log's order is still the order the emits were made in, so the panel's seven
+    // And the log's order is still the order the emits were made in, so the panel's eight
     // step_started events are all there.
     const started = (await new EventLog(logFile).read()).filter((e) => e.kind === "step_started").map((e) => e.stepId);
     expect(started).toContain("canon-review-script");
-    expect(started.filter((id) => id !== undefined && id.endsWith("-check")).length).toBe(6);
+    expect(started.filter((id) => id !== undefined && id.endsWith("-check")).length).toBe(7);
   });
 });
