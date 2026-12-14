@@ -144,9 +144,22 @@ describe("casting shortlist and takes", () => {
     expect(await audio.text()).toBe("RIFFfake");
   });
 
+  it("reads the saved shortlist back on the takes route, and answers null for a malformed file", async () => {
+    const { app, root } = await castingShow();
+    const voices = [{ voice_id: "v1", name: "Ada" }];
+    const post = await app.request(`${base}/mara-venn/shortlist`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voices }) });
+    expect(post.status).toBe(200);
+    const back = await (await app.request(`${base}/mara-venn/takes`)).json() as { shortlist: { written_at: string; voices: unknown } | null };
+    expect(back.shortlist?.voices).toEqual(voices);
+    expect(Number.isNaN(Date.parse(back.shortlist?.written_at ?? ""))).toBe(false);
+    await writeIn(root, "Production/casting/mara-venn/shortlist.json", "{not json");
+    const bad = await (await app.request(`${base}/mara-venn/takes`)).json() as { shortlist: unknown };
+    expect(bad.shortlist).toBeNull();
+  });
+
   it("answers an empty list for a character with no casting directory", async () => {
     const { app } = await castingShow();
     const res = await app.request(`${base}/old-tobias/takes`);
-    expect(await res.json()).toEqual({ takes: [], log: null });
+    expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null });
   });
 });

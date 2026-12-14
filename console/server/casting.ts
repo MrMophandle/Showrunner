@@ -124,8 +124,9 @@ export async function writeShortlist(ctx: ShowContext, slug: string, body: Recor
   return { path: path.relative(ctx.showRoot, path.join(dir, "shortlist.json")), written_at };
 }
 
-/** The audio files directly in a slug's directory, and the parsed audition log (or null). */
-export async function listTakes(ctx: ShowContext, slug: string): Promise<{ takes: { file: string; voice_id: string | null }[]; log: unknown }> {
+/** The audio files directly in a slug's directory, the parsed audition log (or null), and the parsed
+ *  saved shortlist (or null; a malformed file reads as null). */
+export async function listTakes(ctx: ShowContext, slug: string): Promise<{ takes: { file: string; voice_id: string | null }[]; log: unknown; shortlist: unknown }> {
   const dir = castingDir(ctx, slug);
   let names: string[] = [];
   try { names = await readdir(dir); } catch (err) {
@@ -139,7 +140,11 @@ export async function listTakes(ctx: ShowContext, slug: string): Promise<{ takes
   try { log = JSON.parse(await readFile(path.join(dir, "audition-log.json"), "utf8")); } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT" && !(err instanceof SyntaxError)) throw err;
   }
-  return { takes, log };
+  let shortlist: unknown = null;
+  try { shortlist = JSON.parse(await readFile(path.join(dir, "shortlist.json"), "utf8")); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT" && !(err instanceof SyntaxError)) throw err;
+  }
+  return { takes, log, shortlist };
 }
 
 /** One take as a streamable body, or a refusal. */

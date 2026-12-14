@@ -710,4 +710,4 @@ select { min-height: var(--tap); }
 .plain-list { list-style: none; padding: 0; margin: 0.5rem 0; }
 .plain-list li { margin: 0.6rem 0; }
 .casting section { margin-bottom: 1.5rem; }
-.casting input[type="text"] { min-height: var(--tap); padding: 0 0.5rem; }
+.casting select, .casting input[type="text"] { min-height: var(--tap); padding: 0 0.5rem; }

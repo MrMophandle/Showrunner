@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { post, showPath, useApi, useConsole, useShowKey } from "../api.js";
 
 /** The Casting page: who still needs a voice, a search of the ElevenLabs shared-voice library with
@@ -25,26 +25,77 @@ function labelText(labels: Candidate["labels"]): string {
   return Object.entries(labels).filter(([, v]) => v !== null && v !== "").map(([k, v]) => `${k}: ${String(v)}`).join(" · ");
 }
 
-function Takes({ showKey, slug, savedAt }: { showKey: string; slug: string; savedAt: string | null }) {
-  const takes = useApi<{ takes: Take[] }>(showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes`));
+interface Saved { written_at?: string; voices?: Candidate[] }
+
+function savedVoices(shortlist: Saved | null | undefined): Candidate[] {
+  const v = shortlist?.voices;
+  return Array.isArray(v) ? v.filter((x) => typeof x === "object" && x !== null && typeof x.voice_id === "string") : [];
+}
+
+/** One character's shortlist and takes. Rendered with `key={slug}`, so a switch of character mounts
+ *  a fresh panel and its fetch: `useApi` keeps the previous path's data until the new one lands,
+ *  and a keyed mount means that previous data is never another character's. The first load of the
+ *  saved shortlist seeds the selection through `onSeed`, which the parent honours only when the
+ *  operator has not ticked anything for this slug yet. */
+function CharacterPanel({ showKey, need, picked, canAct, onSeed }: {
+  showKey: string; need: Need; picked: Candidate[]; canAct: boolean;
+  onSeed: (slug: string, voices: Candidate[]) => void;
+}) {
+  const slug = need.slug;
+  const takes = useApi<{ takes: Take[]; shortlist: Saved | null }>(showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes`));
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const loaded = takes.data;
+  useEffect(() => {
+    if (loaded !== null) onSeed(slug, savedVoices(loaded.shortlist));
+  }, [loaded, slug, onSeed]);
+
+  async function save(): Promise<void> {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await post(showPath(showKey, `/casting/${encodeURIComponent(slug)}/shortlist`), { voices: picked });
+      takes.refetch();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const saved = savedVoices(loaded?.shortlist);
   return (
-    <div className="casting-takes">
-      <h3>rendered takes</h3>
+    <section className="casting-shortlist">
+      <h2>{need.name}: shortlist and takes</h2>
       {takes.error !== null && <p className="error-line">{takes.error}</p>}
-      {takes.data !== null && takes.data.takes.length === 0 && (
-        <p className="quiet">
-          no takes rendered for this character yet{savedAt !== null ? "; render them from the shortlist with scripts/audition.py render" : ""}
-        </p>
-      )}
-      <ul className="plain-list">
-        {(takes.data?.takes ?? []).map((t) => (
-          <li key={t.file}>
-            <div className="mono">{t.file}{t.voice_id !== null ? ` (voice ${t.voice_id})` : ""}</div>
-            <audio controls preload="none" src={showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes/${encodeURIComponent(t.file)}`)} />
-          </li>
-        ))}
-      </ul>
-    </div>
+      <h3>saved shortlist</h3>
+      {saved.length === 0
+        ? <p className="quiet">nothing saved for this character yet.</p>
+        : <ul className="plain-list">{saved.map((p) => <li key={p.voice_id}>{p.name ?? p.voice_id} <span className="mono quiet">{p.voice_id}</span></li>)}</ul>}
+      {loaded?.shortlist?.written_at !== undefined && <p className="quiet">saved {loaded.shortlist.written_at}</p>}
+      <h3>selected to save</h3>
+      {picked.length === 0
+        ? <p className="quiet">no candidates ticked; add some from the search results.</p>
+        : <ul className="plain-list">{picked.map((p) => <li key={p.voice_id}>{p.name ?? p.voice_id} <span className="mono quiet">{p.voice_id}</span></li>)}</ul>}
+      <button type="button" className="btn btn-primary" disabled={saving || picked.length === 0 || !canAct} onClick={() => { void save(); }}>
+        {saving ? "saving…" : "Save Shortlist"}
+      </button>
+      {saveError !== null && <p className="error-line">{saveError}</p>}
+      <div className="casting-takes">
+        <h3>rendered takes</h3>
+        {loaded !== null && loaded.takes.length === 0 && (
+          <p className="quiet">no takes rendered for this character yet; render them from the saved shortlist with scripts/audition.py render</p>
+        )}
+        <ul className="plain-list">
+          {(loaded?.takes ?? []).map((t) => (
+            <li key={t.file}>
+              <div className="mono">{t.file}{t.voice_id !== null ? ` (voice ${t.voice_id})` : ""}</div>
+              <audio controls preload="none" src={showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes/${encodeURIComponent(t.file)}`)} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }
 
@@ -61,19 +112,20 @@ export function Casting() {
   const [voices, setVoices] = useState<Candidate[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
-  const [picked, setPicked] = useState<Candidate[]>([]);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedAt, setSavedAt] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [picks, setPicks] = useState<Record<string, Candidate[]>>({});
 
   const list = needs.data?.needs ?? [];
   const current = list.find((n) => n.slug === slug) ?? null;
 
+  const picked = slug === null ? [] : picks[slug] ?? [];
+  // Seed once per slug: a fetch that lands after the operator ticked rows must not overwrite them.
+  const seed = useCallback((forSlug: string, voices: Candidate[]): void => {
+    setPicks((cur) => (forSlug in cur ? cur : { ...cur, [forSlug]: voices }));
+  }, []);
+
   function choose(next: string): void {
+    if (next === slug) return;
     setSlug(next);
-    setPicked([]);
-    setSavedAt(null);
-    setSaveError(null);
   }
 
   async function search(): Promise<void> {
@@ -97,21 +149,11 @@ export function Casting() {
   }
 
   function toggle(voice: Candidate): void {
-    setPicked((cur) => (cur.some((v) => v.voice_id === voice.voice_id) ? cur.filter((v) => v.voice_id !== voice.voice_id) : [...cur, voice]));
-  }
-
-  async function save(): Promise<void> {
     if (slug === null) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const res = await post<{ written_at: string }>(showPath(showKey, `/casting/${encodeURIComponent(slug)}/shortlist`), { voices: picked });
-      setSavedAt(res.written_at);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
+    setPicks((cur) => {
+      const now = cur[slug] ?? [];
+      return { ...cur, [slug]: now.some((v) => v.voice_id === voice.voice_id) ? now.filter((v) => v.voice_id !== voice.voice_id) : [...now, voice] };
+    });
   }
 
   return (
@@ -141,8 +183,18 @@ export function Casting() {
         <h2>search the voice library</h2>
         <form onSubmit={(e) => { e.preventDefault(); void search(); }}>
           <input type="text" aria-label="search" placeholder="search" value={q} onChange={(e) => { setQ(e.target.value); }} />{" "}
-          <input type="text" aria-label="gender" placeholder="gender" value={gender} onChange={(e) => { setGender(e.target.value); }} />{" "}
-          <input type="text" aria-label="age" placeholder="age" value={age} onChange={(e) => { setAge(e.target.value); }} />{" "}
+          <select aria-label="gender" value={gender} onChange={(e) => { setGender(e.target.value); }}>
+            <option value="">any gender</option>
+            <option value="male">male</option>
+            <option value="female">female</option>
+            <option value="neutral">neutral</option>
+          </select>{" "}
+          <select aria-label="age" value={age} onChange={(e) => { setAge(e.target.value); }}>
+            <option value="">any age</option>
+            <option value="young">young</option>
+            <option value="middle_aged">middle aged</option>
+            <option value="old">old</option>
+          </select>{" "}
           <input type="text" aria-label="accent" placeholder="accent" value={accent} onChange={(e) => { setAccent(e.target.value); }} />{" "}
           <button type="submit" className="btn" disabled={searching}>{searching ? "searching…" : "search"}</button>
         </form>
@@ -170,18 +222,7 @@ export function Casting() {
       </section>
 
       {current !== null && (
-        <section className="casting-shortlist">
-          <h2>{current.name}: shortlist and takes</h2>
-          {picked.length === 0
-            ? <p className="quiet">no candidates ticked yet; add some from the search results.</p>
-            : <ul className="plain-list">{picked.map((p) => <li key={p.voice_id}>{p.name ?? p.voice_id} <span className="mono quiet">{p.voice_id}</span></li>)}</ul>}
-          <button type="button" className="btn btn-primary" disabled={saving || picked.length === 0 || !canAct} onClick={() => { void save(); }}>
-            {saving ? "saving…" : "Save Shortlist"}
-          </button>
-          {savedAt !== null && <p className="quiet">saved {savedAt}</p>}
-          {saveError !== null && <p className="error-line">{saveError}</p>}
-          <Takes showKey={showKey} slug={current.slug} savedAt={savedAt} />
-        </section>
+        <CharacterPanel key={current.slug} showKey={showKey} need={current} picked={picked} canAct={canAct} onSeed={seed} />
       )}
     </main>
   );
