@@ -40,6 +40,7 @@ function castingDir(ctx: ShowContext, slug: string): string {
 
 /** Every outline speaker whose cast-index entry is missing or not `voiceReady`, once each, at the
  *  earliest episode that names them. */
+// Deliberate divergence from the engine's `missingRefs`: a LOCKED cloned seat whose reference WAV is missing on disk parks the pipeline but does not appear on this page.
 export async function castingNeeds(ctx: ShowContext): Promise<CastingNeed[]> {
   const index = await loadCastIndex(ctx.showRoot, ctx.show);
   const ids = (await listEpisodeIds(ctx.showRoot, ctx.show)).slice().sort();

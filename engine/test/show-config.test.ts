@@ -75,7 +75,7 @@ describe("loadShowConfig", () => {
 
   it("audio.castingLanguage defaults to en and audio.guestRefsDir is gone", async () => {
     await loadShowConfig(await root(good));
-    expect(SHOW_CONFIG_KEYS.some((k) => k.path === "audio.castingLanguage")).toBe(true);
+    expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.castingLanguage")?.default).toBe("en");
     expect(SHOW_CONFIG_KEYS.some((k) => k.path === "audio.guestRefsDir")).toBe(false);
     // a config still carrying the retired key loads fine — unknown keys are tolerated
     await expect(loadShowConfig(await root({ ...good, audio: { sampleRate: 48_000, guestRefsDir: "Production/{episodeId}/guest-refs" } }))).resolves.toBeDefined();

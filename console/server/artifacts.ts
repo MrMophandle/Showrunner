@@ -84,7 +84,7 @@ export function resolveArtifactPath(
   // No check for "the prefix and nothing else" is needed, and one would be unreachable: the prefix
   // ends in a separator, so `Episodes/<id>` without it fails the prefix rule and `Episodes/<id>/`
   // ends in an empty segment. The episode's own directory is therefore never listed — the two
-  // directories a gate points at (`images/`, `guest-refs/`) are a level further down.
+  // directories a gate points at (an episode's `images/` and `audio/`) are a level further down.
   const abs = safeResolve(ctx.showRoot, rel);
   if (abs === null) return { ok: false, error: `path ${named} resolves outside the show root` };
   return { ok: true, rel, abs };

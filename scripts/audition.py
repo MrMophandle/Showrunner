@@ -71,6 +71,14 @@ def parse_voice_ref(ref: str) -> str:
     return segments[-1]
 
 
+def _checked_voice_id(ref: str) -> str:
+    """parse_voice_ref plus a fence: the id becomes part of take filenames, so it must be plain."""
+    vid = parse_voice_ref(ref)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", vid):
+        fail(f"{vid!r} is not a valid voice id (letters, digits, - and _ only)")
+    return vid
+
+
 def extract_lines(script_md: str, display_name: str, n: int) -> list[str]:
     """Quoted spans from the paragraphs where display_name appears outside quotes. Returns the n
     longest, kept in script order; an empty list when the name never speaks."""
@@ -214,10 +222,12 @@ def cmd_render(args) -> None:
     shortlist: dict[str, dict] = {}
     shortlist_file = os.path.join(casting_dir, "shortlist.json")
     if os.path.exists(shortlist_file):
-        for v in _read_json(shortlist_file).get("voices", []):
+        for i, v in enumerate(_read_json(shortlist_file).get("voices", [])):
+            if not isinstance(v, dict) or not v.get("voice_id"):
+                fail(f"{shortlist_file}: voices[{i}] has no voice_id; fix or remove that entry")
             shortlist[v["voice_id"]] = v
     if args.voice:
-        voice_ids = [parse_voice_ref(args.voice)]
+        voice_ids = [_checked_voice_id(args.voice)]
     elif shortlist:
         voice_ids = list(shortlist)
     else:
@@ -271,7 +281,7 @@ def cmd_render(args) -> None:
 _CAST_LINE = re.compile(r"^- (.+?) \(([^)]*)\)\s*$")
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 COMMIT_TRAILER = "Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
-SEAT_ORDER = ("name", "kind", "speaks", "debut", "sheet", "status", "voice")
+SEAT_ORDER = ("name", "kind", "speaks", "debut", "sheet", "voice")
 
 
 def parse_cast_section(outline: str) -> list[tuple[str, list[str]]]:
@@ -310,12 +320,14 @@ def build_seat(old: dict | None, name: str, tags: list[str], episode: str, voice
     built fresh, so nothing of the old one (a stale gain_db above all) carries over."""
     seat = dict(old or {})
     old_voice = seat.get("voice")
-    if isinstance(old_voice, dict) and old_voice.get("voice_id"):
+    if isinstance(old_voice, dict) and (
+            old_voice.get("voice_id") or "LOCKED" in str(old_voice.get("status", "")).upper()):
+        old_id = old_voice.get("voice_id") or "(none; a legacy cloned voice)"
         if not force:
-            fail(f"{name}'s seat is already voiced (voice_id {old_voice['voice_id']}); nothing "
+            fail(f"{name}'s seat is already voiced (voice_id {old_id}); nothing "
                  "was changed. Pass --force for a deliberate recast.")
         dropped = sorted(set(old_voice) - set(voice))
-        say(f"--force: replacing voice_id {old_voice['voice_id']} with {voice['voice_id']}; "
+        say(f"--force: replacing voice_id {old_id} with {voice['voice_id']}; "
             f"the old voice block's {', '.join(dropped) or 'other keys'} are dropped "
             "(a stale gain_db would mis-level the new voice; calibrate re-measures it)")
     if seat.pop("silent", None):
@@ -330,8 +342,8 @@ def build_seat(old: dict | None, name: str, tags: list[str], episode: str, voice
     seat.setdefault("name", name)
     seat["speaks"] = True
     seat.setdefault("debut", episode)
-    seat["status"] = "LOCKED"
-    seat["voice"] = voice
+    seat.pop("status", None)  # canonical shape: status lives in the voice block only
+    seat["voice"] = {**voice, "status": "LOCKED"}
     return {k: seat[k] for k in SEAT_ORDER if k in seat} | {
         k: v for k, v in seat.items() if k not in SEAT_ORDER}
 
@@ -384,7 +396,7 @@ def _spawn(argv: list[str], what: str, state: str, rerun: str) -> None:
 def cmd_file(args) -> None:
     root = os.path.abspath(args.show_root)
     cfg = sc.load(root)
-    slug, voice_id, ep = args.character, parse_voice_ref(args.voice), args.episode
+    slug, voice_id, ep = args.character, _checked_voice_id(args.voice), args.episode
 
     outline_path = os.path.join(root, str(sc.value(cfg, "episodesDir", default="Episodes")), ep,
                                 "outline.md")
@@ -433,7 +445,8 @@ def cmd_file(args) -> None:
     print(f"filed {key} (voice_id {voice_id}) in {index_rel}")
 
     prod = str(sc.value(cfg, "productionDir", default="Production"))
-    log_rel = os.path.join(prod, "casting", key, "audition-log.json")
+    # casting dirs are always keyed by the slugName slug (the console cannot resolve index keys)
+    log_rel = os.path.join(prod, "casting", slug, "audition-log.json")
     log_file = os.path.join(root, log_rel)
     pick_name = voice_id
     if os.path.exists(log_file):
@@ -491,7 +504,7 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     try:
         args.func(args)
-    except (sc.ShowConfigError, FileNotFoundError) as err:
+    except (sc.ShowConfigError, FileNotFoundError, EngineError) as err:
         fail(str(err))
 
 

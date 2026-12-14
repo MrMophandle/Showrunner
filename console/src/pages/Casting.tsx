@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { post, showPath, useApi, useConsole, useShowKey } from "../api.js";
 
 /** The Casting page: who still needs a voice, a search of the ElevenLabs shared-voice library with
@@ -118,9 +118,19 @@ export function Casting() {
   const current = list.find((n) => n.slug === slug) ?? null;
 
   const picked = slug === null ? [] : picks[slug] ?? [];
-  // Seed once per slug: a fetch that lands after the operator ticked rows must not overwrite them.
+  // Seed once per slug. The first seed unions the saved rows with any rows the operator already
+  // ticked (deduped by voice_id), so a fetch landing late neither drops the saved shortlist nor
+  // lets Save overwrite it with only the ticked rows; later seeds are ignored, so a row the
+  // operator unticked after the first seed is never re-added.
+  const seeded = useRef<Set<string>>(new Set());
   const seed = useCallback((forSlug: string, voices: Candidate[]): void => {
-    setPicks((cur) => (forSlug in cur ? cur : { ...cur, [forSlug]: voices }));
+    if (seeded.current.has(forSlug)) return;
+    seeded.current.add(forSlug);
+    setPicks((cur) => {
+      const ticked = cur[forSlug] ?? [];
+      const have = new Set(ticked.map((v) => v.voice_id));
+      return { ...cur, [forSlug]: [...ticked, ...voices.filter((v) => !have.has(v.voice_id))] };
+    });
   }, []);
 
   function choose(next: string): void {

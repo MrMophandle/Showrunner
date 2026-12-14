@@ -85,15 +85,17 @@ def test_file_creates_full_entry_from_outline(show, spawned, deletes):
     run_file(show)
     seat = read_cast(show)["marle-venn"]
     assert seat["name"] == "Marle Venn" and seat["kind"] == "guest" and seat["speaks"] is True
-    assert seat["debut"] == "s09e01" and seat["status"] == "LOCKED"
-    assert seat["voice"] == {"voice_id": "vox-pick", "direction": "dry, wary"}
+    assert seat["debut"] == "s09e01"
+    assert seat["voice"] == {"voice_id": "vox-pick", "direction": "dry, wary", "status": "LOCKED"}
+    assert "status" not in seat
     assert "sheet" not in seat
 
 
 def test_file_writes_fx_and_model_when_given(show, spawned, deletes):
     run_file(show, "--fx", "highpass=f=300", "--model", "eleven_v3")
     assert read_cast(show)["marle-venn"]["voice"] == {
-        "voice_id": "vox-pick", "direction": "dry, wary", "fx": "highpass=f=300", "model": "eleven_v3"}
+        "voice_id": "vox-pick", "direction": "dry, wary", "fx": "highpass=f=300",
+        "model": "eleven_v3", "status": "LOCKED"}
 
 
 def test_file_refuses_character_not_in_outline(show, spawned, deletes):
@@ -128,7 +130,8 @@ def test_file_promotes_silent_seat_with_loud_print(show, spawned, deletes, capsy
     run_file(show, character="cricket")
     seat = read_cast(show)["cricket"]
     assert seat["voice"]["voice_id"] == "vox-pick" and seat["speaks"] is True
-    assert seat["status"] == "LOCKED" and seat["debut"] == "s08e02" and "silent" not in seat
+    assert seat["voice"]["status"] == "LOCKED" and "status" not in seat
+    assert seat["debut"] == "s08e02" and "silent" not in seat
     out = capsys.readouterr().out
     assert "silent" in out.lower() and "ruled" in out.lower()
 
@@ -211,3 +214,37 @@ def test_file_calibrate_failure_names_what_succeeded(show, spawned, deletes):
                        "--episode", "s09e01", "--show-root", str(show)])
     assert "filed" in str(exc.value) and "calibrate" in str(exc.value)
     assert read_cast(show)["marle-venn"]["voice"]["voice_id"] == "vox-pick"
+
+
+def test_file_refuses_legacy_cloned_locked_seat_without_force(show, spawned, deletes, capsys):
+    write_cast(show, {"sable": {"name": "Sable", "kind": "recurring", "speaks": True,
+                                "voice": {"ref": "refs/sable.wav", "ref_text": "hi",
+                                          "status": "LOCKED"}}})
+    before = cast_path(show).read_text()
+    with pytest.raises(SystemExit) as exc:
+        run_file(show, character="sable")
+    assert "--force" in str(exc.value)
+    assert cast_path(show).read_text() == before
+    run_file(show, "--force", character="sable")
+    voice = read_cast(show)["sable"]["voice"]
+    assert voice["voice_id"] == "vox-pick" and "ref" not in voice
+    assert "replacing" in capsys.readouterr().out
+
+
+def test_file_uses_slug_for_casting_dir_and_key_for_the_seat(show, spawned, deletes):
+    outline = show / "Episodes" / "s09e01" / "outline.md"
+    outline.write_text(outline.read_text() + "- Dock Hand Pim (guest, speaks)\n")
+    write_cast(show, {"pim": {"name": "Dock Hand Pim", "kind": "guest", "voice": None}})
+    write_log(show, "dock-hand-pim", [logged("vox-pick", name="Pick"), logged("vox-loser")])
+    run_file(show, character="dock-hand-pim")
+    cast = read_cast(show)
+    assert cast["pim"]["voice"]["voice_id"] == "vox-pick" and "dock-hand-pim" not in cast
+    assert [e["verdict"] for e in read_log(show, "dock-hand-pim")] == ["filed", "removed"]
+    assert deletes == [("DELETE", "https://api.elevenlabs.io/v1/voices/vox-loser")]
+
+
+def test_file_refuses_a_voice_id_with_path_characters(show, spawned, deletes):
+    with pytest.raises(SystemExit) as exc:
+        run_file(show, voice="https://elevenlabs.io/app/voice-library?voiceId=../evil")
+    assert "../evil" in str(exc.value)
+    assert "marle-venn" not in read_cast(show)

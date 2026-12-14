@@ -13,7 +13,6 @@ Each pipeline step's output is a named artifact with a fixed home. `<ep>` below 
 | script | `script.md` (+ archived `-vN` on rewrite) | `Episodes/<ep>/` | ✅ source |
 | canon-update | ledger/sheet edits + the gate diff | `Canon/` | ✅ source |
 | TTS manifest | `tts-script.json` | `Production/<ep>/` | ✅ (small) |
-| guest voices | `guest-refs/*.wav` | `Production/<ep>/guest-refs/` | ✅ **irreplaceable** (voice design is non-deterministic — the WAV *is* the voice) |
 | audio | `segments/`, `manifest.json`, the episode mix | `Production/<ep>/audio/` | ⛔ regenerable |
 | images | `prompts.json` + `IMAGE-SHEET.md` + `*.png` | `Production/<ep>/images/` | prompts ✅, sheet ✅, PNGs ⛔ |
 | casting registry | `<ep>-<shot-id>.png` per subject | `Canon/characters/<Name>/` or `Canon/locations/<Name>/` (the pile follows the reference, not the kind) | ✅ (grows each episode) |
