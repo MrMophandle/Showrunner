@@ -556,6 +556,27 @@ describe("the actions", () => {
     store.close();
   });
 
+  it("approves the casting gate with nothing but the answer: the route reads no picks and writes no manifest", async () => {
+    const root = await makeShow();
+    const { app, store } = await appWith(root);
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "casting-gate", kind: "gate_opened", payload: { attempt: 1, message: "Approve casting-gate." } },
+    ]);
+    const manifest = JSON.stringify({ episode: "s02e01", cast: { Pim: { voice_id: "v1", guest: true } }, segments: [] });
+    await writeIn(root, "Production/s02e01/tts-script.json", manifest);
+    const res = await app.request("/api/shows/show/episodes/s02e01/runs/r1/gate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stepId: "casting-gate", approved: true, notes: "", expectedAttempt: 1 }),
+    });
+    expect(res.status).toBe(200);
+    expect(await readFile(path.join(root, "Production/s02e01/tts-script.json"), "utf8")).toBe(manifest);
+    const answered = (await logEvents(root, "r1")).find((e) => e.kind === "gate_answered");
+    expect(answered?.payload).toMatchObject({ approved: true, attempt: 1 });
+    expect(answered?.payload).not.toHaveProperty("picks");
+    store.close();
+  });
+
   it("POST …/resume refuses a run that is not failed", async () => {
     const { root, app, store } = await appWith(await makeShow());
     await seedRun(root, "s02e01", "r1", [
