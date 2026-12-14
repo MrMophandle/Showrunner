@@ -7,6 +7,7 @@ import {
 import { showLabel } from "./projections.js";
 import { useDocTitle } from "./useDocTitle.js";
 import { Bible } from "./pages/Bible.js";
+import { Casting } from "./pages/Casting.js";
 import { Board } from "./pages/Board.js";
 import { Run } from "./pages/Run.js";
 import { Gate } from "./pages/Gate.js";
@@ -58,6 +59,7 @@ export function App() {
             beside it, and `Bible` reads `:key` to tell them apart. */}
         <Route path="bible" element={<Bible />} />
         <Route path="bible/:key" element={<Bible />} />
+        <Route path="casting" element={<Casting />} />
         <Route path="episodes/:id/runs/:run" element={<Run />} />
         <Route path="episodes/:id/runs/:run/gate" element={<Gate />} />
         {/* The editor for one markdown artifact of the run's open gate. The `*` is the file's
@@ -93,6 +95,9 @@ function Chrome({ show }: { show: ShowInfo | null }) {
           would be a page they had to go back for. */}
       {show !== null && (
         <Link className="chrome-bible link-plain" to={bibleHref(show.key)}>bible ▸</Link>
+      )}
+      {show !== null && (
+        <Link className="chrome-bible link-plain" to={showHref(show.key, "/casting")}>casting ▸</Link>
       )}
       {show !== null && show.readOnly && <span className="chip chip-readonly">read-only</span>}
       <span className="chrome-meta quiet mono">

@@ -94,7 +94,7 @@ describe("episodePipeline", () => {
     const purposes = new Map(orderSteps(p).flatMap((s) => (s.kind === "gate" ? [[s.id, s.purpose] as const] : [])));
     expect(purposes.get("outline-gate")).toBe("The outline is written and reviewed. Approve it to let the writer draft the script scene by scene; reject with notes to have it revised. Nothing is drafted yet, so this is the cheapest place to change the story.");
     expect(purposes.get("script-gate")).toBe("The script is drafted and the review panel is green. Read it as the listener will hear it; edit it in place, or reject with notes. Approval sends it to casting and synthesis.");
-    expect(purposes.get("casting-gate")).toBe("Every new speaking character has candidate voice takes. Pick one per character; the pick is written into the TTS manifest. Reject to have the takes redesigned.");
+    expect(purposes.get("casting-gate")).toBe("The TTS manifest is built: every line has a speaker and every speaker has a filed voice. Check the assignments before the render spends credits. Reject with notes to have the manifest rebuilt.");
     expect(purposes.get("audio-gate")).toBe("The episode is synthesised and mixed. Listen end to end. Approve to go on to the images; reject with notes naming the lines or voices to resynthesise.");
     expect(purposes.get("image-gate")).toBe("One establishing shot per scene, rendered and audited. Approve, or reject with notes naming shots to re-render, shots to add to a scene, or shots you will make yourself.");
     expect(purposes.get("final-gate")).toBe("The episode is rendered and mastered, with its logline. Watch it. Approve to produce the publish kit and start the canon update; reject with notes.");
@@ -581,6 +581,7 @@ describe("the episode pipeline, walked", () => {
     const r = await go();
     expect(r).toMatchObject({ status: "failed", stepId: "refs-ready" });
     expect(r.status === "failed" && r.error).toMatch(/^NEEDS_REFS: Vale: no entry in Canon\/cast.json/);
+    expect(r.status === "failed" && r.error).toMatch(/ — cast voices from the console's Casting page$/);
     expect(deriveStage(deriveRunState(await log.read()), EPISODE_STAGE_MAP, await episodeNeeds(root, "s02e01", show))).toBe("NEEDS_REFS");
     await w("Canon/cast.json", JSON.stringify({
       version: 1,

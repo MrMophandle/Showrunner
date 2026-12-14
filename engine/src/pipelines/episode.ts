@@ -353,7 +353,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       kind: "guard", id: "refs-ready", dependsOn: ["write-commit"],
       check: async (ctx) => {
         const missing = await missingRefs(ctx.showRoot, ctx.episodeId, show);
-        return missing.length === 0 ? { pass: true, message: "all references present" } : { pass: false, message: `NEEDS_REFS: ${missing.join("; ")}` };
+        return missing.length === 0 ? { pass: true, message: "all references present" } : { pass: false, message: `NEEDS_REFS: ${missing.join("; ")} — cast voices from the console's Casting page` };
       },
     },
     {
@@ -364,7 +364,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
     { kind: "script", id: "validate-manifest", dependsOn: ["tts-script"], argv: py("validate-manifest.py"), inputs: [ttsScript, voiceRegistry], timeoutMs: MIN },
     {
       kind: "gate", id: "casting-gate", dependsOn: ["validate-manifest"], messageFile: "casting-gate.gate.md", maxAttempts: 10,
-      purpose: "Every new speaking character has candidate voice takes. Pick one per character; the pick is written into the TTS manifest. Reject to have the takes redesigned.",
+      purpose: "The TTS manifest is built: every line has a speaker and every speaker has a filed voice. Check the assignments before the render spends credits. Reject with notes to have the manifest rebuilt.",
       onReject: fixAgent("casting-gate-fix", "casting-gate.reject.md", "medium", ["Read", "Edit", "Write", "Glob", "Grep"], [ttsScript]),
       rerunOnReject: ["validate-manifest"],
     },

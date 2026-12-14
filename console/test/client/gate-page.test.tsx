@@ -474,7 +474,7 @@ describe("going back from the gate", () => {
     fireEvent.change(screen.getByLabelText("to"), { target: { value: "script-gate" } });
     await screen.findByText(/these run again: publish-copy, tts-script/);
     expect(screen.getByText(/agent steps are never served from cache: publish-copy, tts-script/)).toBeInTheDocument();
-    expect(screen.getByText(/your casting picks are carried to the re-asked casting gate as the default/)).toBeInTheDocument();
+    expect(screen.getByText(/a re-asked casting gate simply re-confirms the TTS manifest/)).toBeInTheDocument();
     expect(screen.getByText(/the generated files of tts-generate, audio-mix are deleted and remade — for the audio stage that is every TTS segment and the mix/)).toBeInTheDocument();
     expect(screen.getByText(/asked again on the way forward, each with your earlier answer shown: casting-gate/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("notes"), { target: { value: "Maeve's line in scene two reads wrong aloud" } });
