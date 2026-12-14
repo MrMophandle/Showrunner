@@ -141,3 +141,44 @@ def test_ensure_voice_adds_from_shortlist_owner(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         audition.ensure_voice("vox1", None, {})
     assert "public_owner_id" in str(exc.value)
+
+
+def _shortlisted_show(show, monkeypatch, add_body):
+    def fake_transport(url, body, headers, method=None):
+        if body is None:
+            return 404, {}, b'{"detail": "not found"}'
+        return 200, {}, add_body
+    monkeypatch.setattr(el, "transport", fake_transport)
+    casting = show / "Production" / "casting" / "ilvaren"
+    casting.mkdir(parents=True)
+    (casting / "shortlist.json").write_text(json.dumps({"voices": [
+        {"voice_id": "vox1", "public_owner_id": "owner9", "name": "Gruff Man"}]}))
+    return casting
+
+
+def test_add_is_logged_even_when_synth_then_fails(show, monkeypatch):
+    def fake_make(cast, ctx):
+        def synth(*a, **k):
+            raise el.EngineError("elevenlabs returned HTTP 500; not re-sent")
+        return synth
+    monkeypatch.setattr(el, "make", fake_make)
+    casting = _shortlisted_show(show, monkeypatch, b'{"voice_id": "vox1"}')
+
+    with pytest.raises(el.EngineError):
+        audition.main(["render", "--character", "ilvaren", "--show-root", str(show)])
+
+    (entry,) = json.loads((casting / "audition-log.json").read_text())["auditions"]
+    assert entry["added"] is True and entry["voice_id"] == "vox1" and entry["verdict"] is None
+    assert not list(casting.glob("*.wav"))
+
+
+def test_add_returning_a_different_id_is_logged_and_refused(show, monkeypatch):
+    monkeypatch.setattr(el, "make", lambda cast, ctx: (lambda *a, **k: np.zeros(10)))
+    casting = _shortlisted_show(show, monkeypatch, b'{"voice_id": "account-id-2"}')
+
+    with pytest.raises(SystemExit) as exc:
+        audition.main(["render", "--character", "ilvaren", "--show-root", str(show)])
+
+    assert "account-id-2" in str(exc.value) and "vox1" in str(exc.value)
+    (entry,) = json.loads((casting / "audition-log.json").read_text())["auditions"]
+    assert entry["added"] is True

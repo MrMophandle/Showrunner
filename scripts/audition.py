@@ -105,9 +105,17 @@ def ensure_voice(voice_id: str, owner_id: str | None, log: dict) -> None:
     text = raw.decode("utf-8", errors="replace")
     if status != 200:
         fail(f"adding voice {voice_id} returned HTTP {status}: {text[:200]}")
-    log["added"] = True
+    log["added"] = True  # set before any check below, so the caller can record the add
     log["slots_note"] = text[:300]
     print(f"added voice {voice_id} to the account; response: {text[:300]}")
+    try:
+        returned = json.loads(raw).get("voice_id")
+    except (ValueError, AttributeError):
+        returned = None
+    if returned and returned != voice_id:
+        fail(f"the add returned account voice id {returned}, which differs from the library "
+             f"voice id {voice_id}; the add is logged, but render cannot proceed under "
+             "either id until that is resolved by hand")
 
 
 # ---- render -----------------------------------------------------------------------------------
@@ -223,7 +231,14 @@ def cmd_render(args) -> None:
                      "public_owner_id": meta.get("public_owner_id"), "added": False,
                      "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                      "lines": lines, "fx": args.fx, "verdict": None}
-            ensure_voice(vid, meta.get("public_owner_id"), entry)
+            try:
+                ensure_voice(vid, meta.get("public_owner_id"), entry)
+            finally:
+                # An add changes the account's slot count whether or not the render that follows
+                # succeeds, so it is recorded now, before anything else can fail.
+                if entry["added"]:
+                    log["auditions"].append(entry)
+                    _write_json(log_file, log)
             pieces: list[np.ndarray] = []
             for k, line in enumerate(lines, 1):
                 if pieces:
@@ -235,7 +250,8 @@ def cmd_render(args) -> None:
                 arr = _apply_fx(arr, args.fx)
             out = os.path.join(casting_dir, f"{vid}-take{_next_take(casting_dir, vid)}.wav")
             sf.write(out, arr, SR)
-            log["auditions"].append(entry)
+            if not any(e is entry for e in log["auditions"]):  # else already recorded at the add
+                log["auditions"].append(entry)
             _write_json(log_file, log)
             print(f"{vid} -> {out}")
         finally:
