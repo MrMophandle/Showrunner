@@ -58,7 +58,6 @@
         "Maeve"
       ],
       "voiceRefsDir": "Production/voice-refs",
-      "guestRefsDir": "Production/{episodeId}/guest-refs",
       "voiceRegistry": "Canon/voice-registry.md"
     },
     "visual": {

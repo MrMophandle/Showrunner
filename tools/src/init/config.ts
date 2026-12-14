@@ -100,8 +100,9 @@ export function buildShowConfig(id: ShowIdentity, cast: string[]): Record<string
       narratorSpeakerKey: "narrator",
       mainCast: ["narrator", ...cast],
       voiceRefsDir: "Production/voice-refs",
-      guestRefsDir: "Production/{episodeId}/guest-refs",
       voiceRegistry: "Canon/voice-registry.md",
+      qcRerenderCreditCap: 1000,
+      castingLanguage: "en",
     },
     // The one key of the cast group: where the show keeps its record of who has a sheet, a face
     // and a voice. Written explicitly though it is the engine's own default, so an author reading
