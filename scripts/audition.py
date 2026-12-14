@@ -12,7 +12,15 @@ cast-audition §5.3 and §6.3).
       is logged. Every voice rendered appends one entry to audition-log.json beside the takes.
       SPENDS CREDITS. A billed render is never re-sent.
 
-The script never chooses a voice and never writes the cast index; filing is a separate step.
+  audition.py file --character <slug> --voice <id> --direction "<text>" --episode <id>
+                   [--fx "<chain>"] [--model <id>] [--no-calibrate] [--keep-voices] [--force]
+                   [--show-root <path>]
+      File the named voice onto the character's seat in Canon/cast.json (the whole entry when none
+      exists, its name/kind/speaks taken from the episode outline's `## Cast` line), mark the
+      audition log's verdicts, delete the losing voices this audition added to the account (never
+      one another seat uses; --keep-voices keeps them all), calibrate the seat, and commit.
+
+The script never chooses a voice: `render` only renders, and `file` requires an explicit --voice.
 --show-root defaults to the working directory. Reads ELEVENLABS_API_KEY from the environment.
 """
 import argparse
@@ -258,6 +266,197 @@ def cmd_render(args) -> None:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+# ---- file -------------------------------------------------------------------------------------
+
+_CAST_LINE = re.compile(r"^- (.+?) \(([^)]*)\)\s*$")
+SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+COMMIT_TRAILER = "Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
+SEAT_ORDER = ("name", "kind", "speaks", "debut", "sheet", "status", "voice")
+
+
+def parse_cast_section(outline: str) -> list[tuple[str, list[str]]]:
+    """(name, tags) for each `- <Name> (<tag>, <tag>)` line under the outline's `## Cast`
+    heading. Mirrors engine/src/needs.ts parseCastSection: any heading ends the section, blank
+    and whole-line HTML-comment lines are layout, and a line off the grammar is skipped here
+    (the engine reports it; filing a character does not need it)."""
+    found, in_section = [], False
+    for line in outline.split("\n"):
+        if re.match(r"^#{1,6} ", line):
+            in_section = bool(re.match(r"^## Cast\b", line))
+            continue
+        if not in_section or not line.strip() or re.match(r"^<!--.*-->$", line.strip()):
+            continue
+        m = _CAST_LINE.match(line)
+        if m:
+            tags = [t.strip().lower() for t in m.group(2).split(",") if t.strip()]
+            found.append((m.group(1).strip(), tags))
+    return found
+
+
+def _outline_line(outline: str, slug: str, existing: dict | None) -> tuple[str, list[str]] | None:
+    wanted = {slug}
+    if existing and existing.get("name"):
+        wanted.add(castindex.slug_name(existing["name"]))
+    for name, tags in parse_cast_section(outline):
+        if castindex.slug_name(name) in wanted:
+            return name, tags
+    return None
+
+
+def build_seat(old: dict | None, name: str, tags: list[str], episode: str, voice: dict,
+               *, force: bool, say) -> dict:
+    """The seat entry after filing. Refuses a seat that already has a voice unless force; a ruled
+    silence (voice null, silent true) is promoted without force, loudly. The new voice block is
+    built fresh, so nothing of the old one (a stale gain_db above all) carries over."""
+    seat = dict(old or {})
+    old_voice = seat.get("voice")
+    if isinstance(old_voice, dict) and old_voice.get("voice_id"):
+        if not force:
+            fail(f"{name}'s seat is already voiced (voice_id {old_voice['voice_id']}); nothing "
+                 "was changed. Pass --force for a deliberate recast.")
+        dropped = sorted(set(old_voice) - set(voice))
+        say(f"--force: replacing voice_id {old_voice['voice_id']} with {voice['voice_id']}; "
+            f"the old voice block's {', '.join(dropped) or 'other keys'} are dropped "
+            "(a stale gain_db would mis-level the new voice; calibrate re-measures it)")
+    if seat.pop("silent", None):
+        say(f"SILENT SEAT PROMOTED: {name} was ruled silent (silent: true) and now has a voice; "
+            "the approved outline tags the character `speaks`, which ends the ruled silence")
+    if "kind" not in seat:
+        kind = next((t for t in tags if t in ("guest", "recurring")), None)
+        if kind is None:
+            fail(f"the outline's cast line for {name} carries neither a guest nor a recurring "
+                 "tag, so the seat's kind cannot be derived")
+        seat["kind"] = kind
+    seat.setdefault("name", name)
+    seat["speaks"] = True
+    seat.setdefault("debut", episode)
+    seat["status"] = "LOCKED"
+    seat["voice"] = voice
+    return {k: seat[k] for k in SEAT_ORDER if k in seat} | {
+        k: v for k, v in seat.items() if k not in SEAT_ORDER}
+
+
+def _delete_voice(voice_id: str) -> str | None:
+    """None on success, else the reason the voice stays."""
+    url = f"{API_ROOT}/v1/voices/{urllib.parse.quote(voice_id, safe='')}"
+    try:
+        status, _, raw = el.transport(url, None, _headers(), "DELETE")
+    except EngineError as err:
+        return str(err)
+    if status != 200:
+        return f"HTTP {status}: {raw[:200].decode('utf-8', errors='replace')}"
+    return None
+
+
+def cleanup_losers(log: dict, pick: str, protected: dict[str, str], keep_all: bool) -> None:
+    """Write verdicts into log and delete the losers. A loser is a logged entry with added true
+    whose voice is not the pick; one in `protected` (voice_id -> why) is kept, never deleted.
+    Account hygiene never blocks a filing: a failed DELETE warns and the voice stays."""
+    outcome: dict[str, str] = {}
+    for e in log["auditions"]:
+        vid = e["voice_id"]
+        if vid == pick:
+            e["verdict"] = "filed"
+        elif e.get("added") and e.get("verdict") != "removed":
+            if vid not in outcome:
+                if keep_all:
+                    outcome[vid] = "kept"
+                elif vid in protected:
+                    print(f"keeping voice {vid}: {protected[vid]}")
+                    outcome[vid] = "kept"
+                else:
+                    why = _delete_voice(vid)
+                    if why:
+                        print(f"warning: could not remove voice {vid} from the account ({why}); "
+                              "it stays, logged as kept", file=sys.stderr)
+                    else:
+                        print(f"removed voice {vid} from the account")
+                    outcome[vid] = "kept" if why else "removed"
+            e["verdict"] = outcome[vid]
+
+
+def _spawn(argv: list[str], what: str, state: str, rerun: str) -> None:
+    rc = subprocess.run(argv).returncode
+    if rc != 0:
+        fail(f"{what} exited {rc}. {state} Re-run: {rerun}")
+
+
+def cmd_file(args) -> None:
+    root = os.path.abspath(args.show_root)
+    cfg = sc.load(root)
+    slug, voice_id, ep = args.character, parse_voice_ref(args.voice), args.episode
+
+    outline_path = os.path.join(root, str(sc.value(cfg, "episodesDir", default="Episodes")), ep,
+                                "outline.md")
+    if not os.path.exists(outline_path):
+        fail(f"no outline at {outline_path}; --episode names the episode that parked on {slug}")
+    with open(outline_path, encoding="utf-8") as f:
+        outline = f.read()
+    index = castindex.load(cfg, root)
+    key = castindex.key_of(index, slug) or slug
+    old = index["cast"].get(key)
+    line = _outline_line(outline, key, old if isinstance(old, dict) else None)
+    if line is None:
+        fail(f"{slug} is not in {ep}'s outline `## Cast` section, so there is nothing to file; "
+             "nothing was changed")
+    name, tags = line
+    if "speaks" not in tags:
+        fail(f"the outline's cast line for {name} is not tagged `speaks` (tags: "
+             f"{', '.join(tags) or 'none'}); nothing was changed")
+
+    voice = {"voice_id": voice_id, "direction": args.direction}
+    if args.fx:
+        voice["fx"] = args.fx
+    if args.model:
+        voice["model"] = args.model
+    seat = build_seat(old if isinstance(old, dict) else None, name, tags, ep, voice,
+                      force=args.force, say=print)
+    sheet = seat.get("sheet")
+    if not isinstance(sheet, str) or not sheet:
+        print(f"warning: {key} has no sheet in the cast index; filed anyway, and "
+              "cast-audit.py reports the gap", file=sys.stderr)
+    elif not os.path.exists(sheet if os.path.isabs(sheet) else os.path.join(root, sheet)):
+        print(f"warning: {key}'s sheet {sheet} is missing on disk; filed anyway, and "
+              "cast-audit.py reports the gap", file=sys.stderr)
+
+    # Voices that must survive cleanup: any other seat's, and the one this recast replaces.
+    protected = {e["voice"]["voice_id"]: f"filed on seat {k}" for k, e in index["cast"].items()
+                 if k != key and isinstance(e, dict) and isinstance(e.get("voice"), dict)
+                 and e["voice"].get("voice_id")}
+    if isinstance(old, dict) and isinstance(old.get("voice"), dict) and old["voice"].get("voice_id"):
+        protected.setdefault(old["voice"]["voice_id"], f"the voice {key} had before this recast")
+
+    index["cast"][key] = seat
+    index_rel = castindex.index_path(cfg)
+    index_file = index_rel if os.path.isabs(index_rel) else os.path.join(root, index_rel)
+    _write_json(index_file, index)
+    print(f"filed {key} (voice_id {voice_id}) in {index_rel}")
+
+    prod = str(sc.value(cfg, "productionDir", default="Production"))
+    log_rel = os.path.join(prod, "casting", key, "audition-log.json")
+    log_file = os.path.join(root, log_rel)
+    pick_name = voice_id
+    if os.path.exists(log_file):
+        log = _read_json(log_file)
+        log.setdefault("auditions", [])
+        pick_name = next((e["name"] for e in log["auditions"]
+                          if e["voice_id"] == voice_id and e.get("name")), voice_id)
+        cleanup_losers(log, voice_id, protected, args.keep_voices)
+        _write_json(log_file, log)
+
+    filed = f"The seat IS filed in {index_rel}."
+    if not args.no_calibrate:
+        _spawn([sys.executable, os.path.join(SCRIPTS_DIR, "elevenlabs-setup.py"), "calibrate",
+                "--seat", key, "--show-root", root],
+               "calibrate", filed + " The commit was not made.",
+               f"elevenlabs-setup.py calibrate --seat {key}, then the commit")
+    message = f"cast: {key} voiced ({pick_name})\n\n{COMMIT_TRAILER}"
+    _spawn([sys.executable, os.path.join(SCRIPTS_DIR, "git-commit.py"), ep, "--message", message,
+            "--show-root", root, "--", index_rel, log_rel],
+           "git-commit", filed + " The log verdicts are written.",
+           f"git-commit.py {ep} --message <msg> -- {index_rel} {log_rel}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="audition.py", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -271,6 +470,20 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--fx", help="ffmpeg -af chain applied to each take")
     r.add_argument("--lines", type=int, default=3, help="how many of the longest lines (default 3)")
     r.set_defaults(func=cmd_render)
+    f = sub.add_parser("file", help="file a chosen voice onto the character's cast seat")
+    f.add_argument("--character", required=True, help="the character's cast slug")
+    f.add_argument("--voice", required=True, help="the chosen voice id (never picked for you)")
+    f.add_argument("--direction", required=True, help="the seat's delivery direction text")
+    f.add_argument("--episode", required=True,
+                   help="episode whose outline cast line validates the seat; becomes its debut")
+    f.add_argument("--fx", help="ffmpeg -af chain stored on the seat's voice block")
+    f.add_argument("--model", help="elevenlabs model id stored on the seat's voice block")
+    f.add_argument("--no-calibrate", action="store_true", help="skip the single-seat calibrate")
+    f.add_argument("--keep-voices", action="store_true",
+                   help="leave every losing voice in the account")
+    f.add_argument("--force", action="store_true", help="recast a seat that already has a voice")
+    f.add_argument("--show-root", default=os.getcwd())
+    f.set_defaults(func=cmd_file)
     return p
 
 
