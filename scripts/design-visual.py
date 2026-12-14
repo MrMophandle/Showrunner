@@ -3,7 +3,7 @@
 # ///
 """design-visual: render candidate faces for a cast subject, one per brief.
 
-The image parallel to design-voice.py. Given a subject key from the show's cast index
+The image parallel to audition.py (voices). Given a subject key from the show's cast index
 (Canon/cast.json) and a file of briefs, this renders one candidate per brief through the shared
 Gemini client in lib/nanobanana.py (spec 2026-11-04 §3.3) — the same client, retry policy and
 cost cap every episode image goes through. The showrunner picks the one that IS the character by

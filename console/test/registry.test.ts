@@ -265,13 +265,12 @@ describe("loadShows", () => {
     const live = await makeShow();
     const empty = await mkdtemp(path.join(tmpdir(), "console-noconfig-"));
     const badKey = await makeShow();
-    // A config that loads today and is refused at load after Task 1: one guest-references
-    // directory shared by every episode.
+    // A config the loader refuses by name: a weekly auto-retry ceiling above 100.
     await writeIn(badKey, "showrunner.json", JSON.stringify({
       showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
       models: { medium: "m", large: "l", writer: "w" }, airMap: {},
       output: { nasRoot: path.join(badKey, "nas") },
-      audio: { guestRefsDir: "Production/guest-refs" },
+      agents: { autoRetryWeeklyUtilizationMax: 101 },
     }));
     const reported: string[] = [];
     const { shows, skipped } = await loadShows(
@@ -282,14 +281,14 @@ describe("loadShows", () => {
     expect(reported).toHaveLength(2);
     expect(reported.join("\n")).toContain("nothing");
     expect(reported.join("\n")).toContain("guests");
-    expect(reported.join("\n")).toContain("audio.guestRefsDir");
+    expect(reported.join("\n")).toContain("agents.autoRetryWeeklyUtilizationMax");
     // Returned as well as reported: the stderr line is the operator's at startup, and `skipped` is
     // what reaches the browser, so an entry the console refused is a row on the Shows page rather
     // than a show that silently is not there.
     expect(skipped.map((entry) => entry.key)).toEqual(["nothing", "guests"]);
     expect(skipped.map((entry) => entry.root)).toEqual([empty, badKey]);
     expect(skipped[0]?.reason).toContain("showrunner.json");
-    expect(skipped[1]?.reason).toContain("audio.guestRefsDir");
+    expect(skipped[1]?.reason).toContain("agents.autoRetryWeeklyUtilizationMax");
     for (const dir of [live, empty, badKey]) await rm(dir, { recursive: true, force: true });
   });
 

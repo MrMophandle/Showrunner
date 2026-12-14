@@ -89,11 +89,11 @@ export const SHOW_CONFIG_KEYS: readonly ShowConfigKey[] = [
   { path: "output.finalFilename", requiredBy: "scripts", readBy: "scripts/finalize-video.py:138" },
   { path: "output.mixFilename", requiredBy: "scripts", default: "{slug} S{season:02d}E{episode:02d}.wav", readBy: "engine/src/show-config.ts (DEFAULT_MIX_PATTERN, below — defaulted); scripts/audio-mix.py:29, scripts/build-timeline.py:61 (no default)" },
   { path: "output.videoFilename", requiredBy: "scripts", default: "episode.mp4", readBy: "engine/src/pipelines/episode.ts:83 (defaulted); scripts/finalize-video.py:167, scripts/master-video.py:74 (no default)" },
-  { path: "audio.sampleRate", requiredBy: "scripts", readBy: "scripts/audio-mix.py:44, scripts/design-voice.py:29, scripts/pace-qc.py:47, scripts/tts-generate.py:73" },
+  { path: "audio.sampleRate", requiredBy: "scripts", readBy: "scripts/audio-mix.py:44, scripts/pace-qc.py:47, scripts/tts-generate.py:73" },
   { path: "audio.loudness.i", requiredBy: "scripts", readBy: "scripts/audio-mix.py:51, scripts/master-video.py:70 (the integrated-loudness target)" },
   { path: "audio.loudness.tp", requiredBy: "scripts", readBy: "scripts/audio-mix.py:52, scripts/master-video.py:71 (the true-peak ceiling)" },
   { path: "audio.loudness.lra", requiredBy: "scripts", readBy: "scripts/audio-mix.py:53, scripts/master-video.py:72 (the loudness range)" },
-  { path: "audio.voiceDesignLoudnessI", requiredBy: "scripts", readBy: "scripts/design-voice.py:30" },
+  { path: "audio.voiceDesignLoudnessI", requiredBy: "scripts", readBy: "scripts/elevenlabs-setup.py:161" },
   { path: "audio.roomToneDb", requiredBy: "none", default: null, readBy: "scripts/audio-mix.py:46 (default=None — a show that wants no room-tone bed omits the key)" },
   { path: "audio.roomToneFundamentalHz", requiredBy: "scripts", readBy: "scripts/audio-mix.py:48, with no default and only when audio.roomToneDb is set: a show that asks for a bed must say what it is pitched at" },
   { path: "audio.tailOutSeconds", requiredBy: "scripts", readBy: "scripts/audio-mix.py:45, scripts/build-timeline.py:101" },
@@ -105,7 +105,7 @@ export const SHOW_CONFIG_KEYS: readonly ShowConfigKey[] = [
   { path: "audio.narratorSpeakerKey", requiredBy: "scripts", readBy: "scripts/audio-mix.py:50, scripts/breath-qc.py:109, scripts/pace-qc.py:46" },
   { path: "audio.mainCast", requiredBy: "scripts", readBy: "scripts/validate-manifest.py:73 (the speaker keys a manifest may use without a guest WAV)" },
   { path: "audio.voiceRefsDir", requiredBy: "none", default: "Production/voice-refs", readBy: "nothing at this commit, and no script site names it. **Plan L1 (2026-10-31) removed both readers**: the `tts-script` step's `<voiceRefsDir>/refs.json` input and engine/src/needs.ts's voice lookup both read the voice registry, which the cast index replaced — and the index names each voice's WAV by path, so no reader has to build one. engine/src/pipelines/episode.ts still resolves the key into a local (kept for Plan L2's casting steps, which write the WAVs into the directory); the directory itself is where a show's voice references live" },
-  { path: "audio.guestRefsDir", requiredBy: "none", default: "<productionDir>/<episodeId>/guest-refs", readBy: "the directory one episode's guest-voice WAVs sit in. **Plan L1 (2026-10-31) removed the engine's reader**: engine/src/needs.ts's `missingRefs` looked a speaking guest up by a WAV whose filename began with their slug in this directory, and now looks every guest up in cast.index like everybody else, so no engine step reads the key. It is still read by console/server/gates.ts:177 (`guestRefsDirOf`, which lists the directory at the casting gate and fences a pick to it) and still validated by `checkGuestRefsDir` below at config load; retiring the key is deferred to Plan L2. The value's literal `{episodeId}` placeholder is substituted with the run's episode id through formatFilename, which is why the key is written with the token rather than resolved: it is the one show path that is per-episode. **Validated at load**: `checkGuestRefsDir` below is called by `loadShowConfig` before it builds the config. A configured value is refused by name in three cases: one carrying no `{episodeId}` (one shared directory for every episode would let one episode's guest WAV satisfy every other episode's guest of the same name, so the shared case is not supported), one that is the empty string (absent is this row's default, and an empty value is a mistake in showrunner.json rather than a request for the default), and one that is not a string at all. A trailing slash is trimmed" },
+  { path: "audio.castingLanguage", requiredBy: "none", default: "en", readBy: "console/server/casting.ts (library search pin); scripts/audition.py grows no search in this plan" },
   { path: "audio.qcRerenderCreditCap", requiredBy: "none", default: 1000, readBy: "scripts/pace-qc.py:67, scripts/truncation-qc.py:171 (default=1000 — the most credits the two QC scripts together may spend re-rendering one elevenlabs episode's takes, at 0.5 credits per character; qwen3 re-rolls are free and not capped)" },
   { path: "audio.voiceRegistry", requiredBy: "scripts", default: "Canon/voice-registry.md", readBy: "engine/src/pipelines/episode.ts:77 (defaulted to <canonDir>/voice-registry.md); scripts/validate-manifest.py:74 (sc.path, no default)" },
   { path: "visual.refs", requiredBy: "none", default: "Canon/refs.json", readBy: "retired by Plan L1 (2026-10-31): the cast index replaced it; read by nothing. The row stays because tools/src/init/config.ts:114 still writes the key into a new show's config and tools/test/config.test.ts:51 asks for a row behind every key init writes; retiring both is Plan L2's. An instance whose config still carries the key is not refused for it — no loader validates it and no reader opens the file" },
@@ -160,57 +160,11 @@ function optRec(obj: Record<string, unknown>, key: string): Record<string, unkno
   return v;
 }
 
-/** Refuses a configured `audio.guestRefsDir` by name, in the three shapes that are a mistake in
- *  `showrunner.json` rather than a choice. Absent is the key's default and loads.
- *
- *  **What this function does, as of Plan L1 (2026-10-31), is validate the shape of a key the
- *  engine no longer reads.** `missingRefs` used to look a speaking guest up by a WAV whose
- *  filename began with their slug in this directory; it looks every guest up in `Canon/cast.json`
- *  now, like everybody else, so no engine step reads the value. The one remaining reader is the
- *  console's TTS-manifest picker (`console/server/gates.ts`'s `guestRefsDirOf`, which lists the
- *  directory at the casting gate and fences a pick to it), and Plan L2 retires the key with the
- *  guest-refs convention. The loader goes on calling this so that a config naming the key by
- *  mistake fails at load, by name, with the dotted key in the message — the shape of refusal every
- *  other key in this loader gets — rather than reaching the console as a directory nobody can pick
- *  from. Exported so a caller holding a `ShowConfig` the loader never built can apply the same
- *  refusal instead of a second reading of the key; `loadShowConfig` below is its only caller
- *  today.
- *
- *  Why each shape is refused rather than honoured:
- *
- *  A value with no `{episodeId}` gives every episode one shared directory. One shared directory is
- *  not a supported layout: the takes in it are named for the guest and not for the episode, so the
- *  picker would offer an episode's gate every other episode's takes of the same name, and the
- *  refusal says so. (Before Plan L1 the same value also made the reference probe pass having
- *  proved nothing, which is the defect the check was written for, Plan H's H-14.)
- *
- *  An empty string is a mistake in `showrunner.json`, not a default: absent means "use
- *  `<productionDir>/<episodeId>/guest-refs`" and `""` means a scaffolding or templating step left
- *  the field blank, and collapsing the two would point the picker at a directory the show never
- *  named. This matches scripts/lib/showconfig.py's `production_dir`, which refuses `""`
- *  for `productionDir` by name for the same reason.
- *
- *  A value that is present and is not a string reached neither check before Plan H and silently
- *  took the default, which is the same fault in a third shape. */
-export function checkGuestRefsDir(audio: Record<string, unknown> | undefined): void {
-  const configured = audio?.["guestRefsDir"];
-  if (configured === undefined) return;
-  if (typeof configured !== "string") {
-    throw new ShowConfigError(`${SHOW_CONFIG_FILE}: audio.guestRefsDir must be a string naming the directory one episode's guest-voice WAVs sit in, with {episodeId} in it — got ${typeof configured}`);
-  }
-  if (configured === "") {
-    throw new ShowConfigError(`${SHOW_CONFIG_FILE}: audio.guestRefsDir is empty — an empty value is a mistake, not a default: omit the key to get <productionDir>/<episodeId>/guest-refs`);
-  }
-  if (!configured.includes("{episodeId}")) {
-    throw new ShowConfigError(`${SHOW_CONFIG_FILE}: audio.guestRefsDir ${JSON.stringify(configured)} names no {episodeId} — one shared guest-references directory for every episode is not supported: a take in it is named for the guest and not for the episode, so the casting gate's picker would offer one episode's gate another episode's takes`);
-  }
-}
-
 /** The weekly auto-retry ceiling a config declares, or the house default when it declares none.
  *  Refused by name — with the dotted key in the message, as every other refusal in this loader —
  *  unless it is an integer from 0 to 100 inclusive.
  *
- *  Exported for the same reason `checkGuestRefsDir` is: the number decides whether the engine waits
+ *  Exported because the number decides whether the engine waits
  *  five hours and retries a step on its own authority, and a caller holding a `ShowConfig` the
  *  loader never built (the engine's own test literals, and any future console-side reader) must get
  *  the same answer and the same refusal rather than a second interpretation of the key.
@@ -263,14 +217,11 @@ export async function loadShowConfig(showRoot: string): Promise<ShowConfig> {
   const finalFilename = optStr(output, "finalFilename", "output.");
   const mixFilename = optStr(output, "mixFilename", "output.");
   const videoFilename = optStr(output, "videoFilename", "output.");
-  // The `audio` group is read here rather than only in the group loop below, so the one key inside
-  // it this loader validates is refused before `cfg` exists: a config the loader returned is a
-  // config every reader may trust, and `audio.guestRefsDir` is the first key that makes that worth
-  // stating. The loop below assigns the value this line read instead of reading the key twice.
+  // The `audio` group is read here, before `cfg` exists, and the group loop below assigns the value
+  // this line read instead of reading the key twice. No key inside it is validated at load.
   const audio = optRec(parsed, "audio");
-  checkGuestRefsDir(audio);
-  // Read and validated before `cfg` exists, for the reason `audio.guestRefsDir` is: a config this
-  // loader returned is a config every reader may trust. The group is materialised with its default
+  // Read and validated before `cfg` exists: a config this loader returned is a config every reader
+  // may trust. The group is materialised with its default
   // rather than left absent, so `cfg.agents.autoRetryWeeklyUtilizationMax` answers the question for
   // a config that names neither the group nor the key.
   const agents = { autoRetryWeeklyUtilizationMax: autoRetryWeeklyUtilizationMax(optRec(parsed, "agents")) };

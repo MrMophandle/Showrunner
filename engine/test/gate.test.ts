@@ -47,9 +47,9 @@ describe("gates", () => {
     expect(events.some((e) => e.kind === "step_completed" && e.stepId === "after")).toBe(true);
   });
 
-  it("records the casting picks verbatim in the answer, and omits the key when none are given", async () => {
-    // Spec 2026-12-11 §3.5: the manifest copy of a pick dies when tts-script rebuilds the
-    // manifest, so the durable copy is the recorded answer, which the re-asked gate reads.
+  it("records an answer's extra picks field verbatim, and omits the key when none is given", async () => {
+    // The answer passes through as given; nothing consumes `picks` anymore, so this only pins
+    // that the runner neither drops nor invents the field.
     const { pipeline, log, ctx, executors } = await setup();
     await run({ pipeline, ctx, log, executors });
     await answerGate(log, "r1", "g", { approved: true, by: "t", picks: { Pim: "Production/s02e01/casting/pim/pim-2.wav" } });

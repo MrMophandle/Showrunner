@@ -692,7 +692,7 @@ describe("goBackReady", () => {
 
 describe("goBackPreviewLines", () => {
   const AGENTS = "these agent steps run again whether or not you edited anything, because agent steps are never served from cache: publish-copy, tts-script";
-  const CASTING = "your casting picks are carried to the re-asked casting gate as the default";
+  const CASTING = "a re-asked casting gate simply re-confirms the TTS manifest";
   it("names the reset agent steps, the carried picks when the return crosses casting-gate, and the sweep with its audio put plainly", () => {
     expect(goBackPreviewLines({
       ok: true, reset: ["publish-copy", "tts-script", "tts-generate", "audio-mix"],

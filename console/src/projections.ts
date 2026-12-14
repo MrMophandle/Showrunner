@@ -861,8 +861,8 @@ export const RENDERERS = new Set(["nano-banana-generate", "image-regenerate-1", 
 /** The warnings the Gate page prints under the preview's "these run again" line (spec 2026-12-09
  *  §5.1, amended by spec 2026-12-11 §4.2), one sentence per entry, or none. The first names the
  *  reset agent steps: an agent step is never served from cache, so each one reruns even when the
- *  showrunner edited nothing. The second appears when the return crosses `casting-gate`: the picks
- *  ride the recorded answer and come back as the re-asked gate's default. The third names the
+ *  showrunner edited nothing. The second appears when the return crosses `casting-gate`: the gate
+ *  is asked again and simply re-confirms the TTS manifest. The third names the
  *  sweep — the steps whose generated files the return deletes — with the audio put plainly when
  *  the audio steps are in it, and the fourth says a shot the showrunner made himself is kept. */
 export function goBackPreviewLines(preview: GoBackPreview): string[] {
@@ -872,7 +872,7 @@ export function goBackPreviewLines(preview: GoBackPreview): string[] {
     lines.push(`these agent steps run again whether or not you edited anything, because agent steps are never served from cache: ${preview.agents.join(", ")}`);
   }
   if (preview.crossedGates.includes("casting-gate")) {
-    lines.push("your casting picks are carried to the re-asked casting gate as the default");
+    lines.push("a re-asked casting gate simply re-confirms the TTS manifest");
   }
   const sweeps = preview.sweeps ?? [];
   if (sweeps.length > 0) {

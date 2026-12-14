@@ -173,7 +173,7 @@ export interface LoadShowsResult {
  *
  *  **A show whose repository will not load is reported by key and skipped, not fatal** (ruling
  *  H-14). A `showrunner.json` that is absent, unparseable or refused by the loader — an
- *  `audio.guestRefsDir` with no `{episodeId}`, say — is one repository being edited, restored or
+ *  `output.nasRoot` of the wrong type, say — is one repository being edited, restored or
  *  mounted, and the other shows on the machine have nothing to do with it. Refusing to start would
  *  mean one unfinished edit in one show takes every other show's Board off the air, and the
  *  operator's first move would be to stop the console rather than to look at the message. A

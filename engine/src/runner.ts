@@ -86,10 +86,9 @@ export async function answerGate(
   const payload: Record<string, unknown> = { approved: answer.approved, waitedMs, attempt: state.openGate.attempt };
   if (answer.notes !== undefined) payload["notes"] = answer.notes;
   if (answer.by !== undefined) payload["by"] = answer.by;
-  // The casting picks ride the answer verbatim (spec 2026-12-11 §3.5): the manifest copy of a
-  // pick dies whenever tts-script rebuilds the manifest — which is exactly what a return does —
-  // so the durable copy of the showrunner's casting is his recorded answer, and the re-asked
-  // casting gate pre-selects from it.
+  // The gate answer passes through verbatim, extra fields included: a `picks` field on the answer
+  // is recorded in the event as given. Nothing consumes `picks` anymore (the casting gate that
+  // read it back was deleted), so the field is only a record.
   if (answer.picks !== undefined) payload["picks"] = answer.picks;
   await log.append({ runId, stepId, kind: "gate_answered", payload });
 }

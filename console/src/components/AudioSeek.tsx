@@ -3,8 +3,8 @@ import { useRef, useState } from "react";
 /** One audio file a gate is asking about, played over the artifact route's Range support.
  *
  *  Ported from console v1's `AudioSeek`, with its scene seek replaced by a plain one. v1 had a
- *  timeline to seek into; a gate does not — `audio-gate` asks about a whole mix and
- *  `casting-gate` about a directory of reference takes. What survives the port is the part that
+ *  timeline to seek into; a gate does not — `audio-gate` asks about a whole mix, and the
+ *  Casting page plays single audition takes. What survives the port is the part that
  *  matters: one `<audio>` element with `preload="metadata"`, so the browser asks for the first
  *  bytes and the duration rather than the whole file, and every scrub afterwards is a `Range`
  *  request the console's artifact route answers with a 206 (`server/artifacts.ts`). A thirty-
