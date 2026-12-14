@@ -95,7 +95,7 @@ def test_render_applies_fx_and_writes_log(show, monkeypatch):
     audition.main(["render", "--character", "ilvaren", "--voice", "vox1", "--fx", "highpass=f=300",
                    "--lines", "2", "--show-root", str(show)])
 
-    assert made["cast"] == {"ilvaren": {"voice_id": "vox1"}}
+    assert made["cast"] == {"ilvaren": {"voice_id": "vox1", "model": el.DEFAULT_MODEL}}
     assert made["ctx"]["sr"] == SR and made["ctx"]["cfg"]["showName"] == "Harbor Lights"
     assert len(ffmpeg) == 1
     assert ffmpeg[0][:5] == ["ffmpeg", "-y", "-loglevel", "error", "-i"]
@@ -110,15 +110,40 @@ def test_render_applies_fx_and_writes_log(show, monkeypatch):
     log = json.loads((casting / "audition-log.json").read_text())
     (entry,) = log["auditions"]
     assert set(entry) == {"voice_id", "name", "public_owner_id", "added", "date", "lines", "fx",
-                          "verdict", }
+                          "model", "verdict", }
     assert entry["voice_id"] == "vox1" and entry["added"] is False and entry["verdict"] is None
     assert entry["fx"] == "highpass=f=300" and len(entry["lines"]) == 2
+    assert entry["model"] == el.DEFAULT_MODEL  # no --model given: the engine default, recorded
 
     # a second run numbers its take and appends to the log
     audition.main(["render", "--character", "ilvaren", "--voice", "vox1", "--show-root", str(show)])
     assert (casting / "vox1-take2.wav").exists()
     assert len(json.loads((casting / "audition-log.json").read_text())["auditions"]) == 2
     assert len(ffmpeg) == 1  # no fx on the second run
+
+
+def test_render_model_override_reaches_synth_and_log(show, monkeypatch):
+    made = {}
+    synth_calls = []
+
+    def fake_make(cast, ctx):
+        made["cast"] = cast
+
+        def synth(text, c, delivery, seed=0, i=0, visible_text=None):
+            synth_calls.append(c)
+            return np.full(SR // 4, 0.1)
+        return synth
+    monkeypatch.setattr(el, "make", fake_make)
+    monkeypatch.setattr(el, "transport", lambda *a, **k: (200, {}, b"{}"))
+
+    audition.main(["render", "--character", "ilvaren", "--voice", "vox1",
+                   "--model", "eleven_multilingual_v2", "--lines", "2", "--show-root", str(show)])
+
+    assert made["cast"] == {"ilvaren": {"voice_id": "vox1", "model": "eleven_multilingual_v2"}}
+    assert all(c.get("model") == "eleven_multilingual_v2" for c in synth_calls)
+    casting = show / "Production" / "casting" / "ilvaren"
+    (entry,) = json.loads((casting / "audition-log.json").read_text())["auditions"]
+    assert entry["model"] == "eleven_multilingual_v2"
 
 
 def test_ensure_voice_adds_from_shortlist_owner(monkeypatch):

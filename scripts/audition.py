@@ -3,8 +3,11 @@ cast-audition §5.3 and §6.3).
 
   audition.py render --character <slug> [--voice <id-or-url>] [--show-root <path>]
                      [--episode <id>] [--text <file>] [--fx "<ffmpeg -af chain>"] [--lines N]
+                     [--model <id>]
       Pull the character's longest quoted lines (N, default 3) from an episode script, render them
-      through the elevenlabs engine seam on each candidate voice, run the optional fx chain exactly
+      through the elevenlabs engine seam on each candidate voice (--model overrides the engine
+      default, so a seat that will be filed with a model override is judged on that model's sound;
+      the model used is recorded in the log), run the optional fx chain exactly
       as tts-generate.py does (ffmpeg -af; no gain, because the voice is not filed), and write
       Production/casting/<slug>/<voice_id>-take<N>.wav. With --voice omitted, every voice in
       Production/casting/<slug>/shortlist.json renders; with it, only that voice (a bare id or a
@@ -219,6 +222,7 @@ def cmd_render(args) -> None:
     casting_dir = os.path.join(root, prod, "casting", slug)
     os.makedirs(casting_dir, exist_ok=True)
 
+    model = args.model or el.DEFAULT_MODEL
     shortlist: dict[str, dict] = {}
     shortlist_file = os.path.join(casting_dir, "shortlist.json")
     if os.path.exists(shortlist_file):
@@ -242,13 +246,14 @@ def cmd_render(args) -> None:
         scratch = tempfile.mkdtemp(prefix=".scratch-", dir=casting_dir)
         try:
             try:
-                synth = el.make({slug: {"voice_id": vid}}, {"sr": SR, "cfg": cfg, "base": scratch})
+                synth = el.make({slug: {"voice_id": vid, "model": model}},
+                                {"sr": SR, "cfg": cfg, "base": scratch})
             except EngineError as err:
                 fail(str(err))
             entry = {"voice_id": vid, "name": meta.get("name"),
                      "public_owner_id": meta.get("public_owner_id"), "added": False,
                      "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                     "lines": lines, "fx": args.fx, "verdict": None}
+                     "lines": lines, "fx": args.fx, "model": model, "verdict": None}
             try:
                 ensure_voice(vid, meta.get("public_owner_id"), entry)
             finally:
@@ -261,8 +266,8 @@ def cmd_render(args) -> None:
             for k, line in enumerate(lines, 1):
                 if pieces:
                     pieces.append(np.zeros(int(SR * LINE_GAP_S)))
-                pieces.append(np.asarray(synth(line, {"voice_id": vid}, None, seed=0, i=k),
-                                         dtype=np.float64))
+                pieces.append(np.asarray(synth(line, {"voice_id": vid, "model": model}, None,
+                                               seed=0, i=k), dtype=np.float64))
             arr = np.concatenate(pieces)
             if args.fx:
                 arr = _apply_fx(arr, args.fx)
@@ -481,6 +486,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--episode", help="episode directory name under the episodes dir")
     r.add_argument("--text", help="file of custom text to render instead of script lines")
     r.add_argument("--fx", help="ffmpeg -af chain applied to each take")
+    r.add_argument("--model", help="elevenlabs model id to audition with (default: the engine "
+                   "default); a seat filed with file --model should be auditioned with the same")
     r.add_argument("--lines", type=int, default=3, help="how many of the longest lines (default 3)")
     r.set_defaults(func=cmd_render)
     f = sub.add_parser("file", help="file a chosen voice onto the character's cast seat")
