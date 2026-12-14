@@ -41,16 +41,14 @@ With the index in place the run goes on until it needs a face or a voice, and ha
 Two scripts are how you clear that second stop. Both belong to the engine and are run **from the engine repository**, because `uv run` reads the dependency block in the script's own file; `--show-root` is how you point them back at this show.
 
 ```
-uv run scripts/design-voice.py --show-root <this directory> \
-    --instruct "<a sentence or two describing the voice>" \
-    --text "<a line that character actually says>" \
-    --out Production/voice-refs/<name>
+uv run --project scripts scripts/audition.py render --show-root <this directory> \
+    --character <slug> --voice <voice id or elevenlabs.io library URL>
 
 uv run scripts/design-visual.py <subject-key> --briefs <a JSON file of briefs> \
     --show-root <this directory>
 ```
 
-`design-voice.py` writes `<out>-1.wav`, `<out>-2.wav`, … and prints their paths — two candidates by default, `--candidates N` for more. Voice design is a fresh roll each time, so the WAV you keep *is* the voice: keep the one that is the character and write that character's `voice` block into `Canon/cast.json` by hand, with `LOCKED` in its `voice.status` and its `voice.ref` pointing at the WAV you kept.
+`audition.py render` renders the character's own quoted lines from the episode script through that candidate voice and writes `Production/casting/<slug>/<voice id>-take<N>.wav`, logging each take in `audition-log.json` beside it; `--fx` tries an ffmpeg `-af` chain on the take. It never files a voice: keep the one that is the character and write that character's `voice` block into `Canon/cast.json` by hand, with `voice_id` and `LOCKED` in its `voice.status`.
 
 `design-visual.py` takes one subject key from `Canon/cast.json` and a briefs file — a JSON list of strings, one brief per candidate — and makes one hosted render per brief into the directory `visual.candidatesDir` names, as `<key>-1.png`, `<key>-2.png`, and so on. The briefs are the variation: write each one as a distinct description of the same subject rather than re-rolling one description, and `baseline_prompt` in that subject's index entry is your starting point for them, not the prompt the script sends. A candidate already on disk is kept and costs no call, so a re-run after a partial failure renders only what is missing. The script prints the `cp` command that locks the candidate you pick into `Canon/characters/<Name>/reference.png`, and the `face.ref` to set beside it.
 

@@ -8,10 +8,10 @@ requires-python = ">=3.11"
 # what the test environment and the engine's own runs resolve.
 #   google-genai   lib/nanobanana.py, and nano-banana-generate.py and design-visual.py through it
 #   kokoro-onnx    tts-generate.py (the legacy kokoro engine)
-#   mlx-audio      tts-generate.py, design-voice.py
-#   numpy          audio-mix.py, breath-qc.py, design-voice.py, truncation-qc.py, tts-generate.py
+#   mlx-audio      tts-generate.py
+#   numpy          audio-mix.py, breath-qc.py, truncation-qc.py, tts-generate.py
 #   pillow         lib/nanobanana.py, and nano-banana-generate.py and design-visual.py through it
-#   soundfile      audio-mix.py, breath-qc.py, design-voice.py, pace-qc.py, truncation-qc.py, tts-generate.py
+#   soundfile      audio-mix.py, breath-qc.py, pace-qc.py, truncation-qc.py, tts-generate.py
 dependencies = [
     "google-genai",
     "kokoro-onnx",

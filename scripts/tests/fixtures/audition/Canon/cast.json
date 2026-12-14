@@ -1,0 +1,6 @@
+{
+  "audio": {"engine": "elevenlabs"},
+  "cast": {
+    "sable": {"name": "Sable", "voice": {"voice_id": "voice-sable", "status": "LOCKED"}}
+  }
+}
