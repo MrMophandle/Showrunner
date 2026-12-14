@@ -18,6 +18,7 @@ import {
   answerBibleGate, bibleFile, bibleFilePath, bibleRows, collectingIO, finishBible, saveAnswers,
   startBibleRun, unapprovedBibleFiles, type BibleDeps,
 } from "./bible.js";
+import { CastingRefusal, castingNeeds, listTakes, openTake, searchLibrary, writeShortlist } from "./casting.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
 import { checkSetupRunId } from "../worker/setup.js";
@@ -199,6 +200,9 @@ export interface NewShowDeps {
  *  temporary directory. */
 export interface AppDeps {
   query?: QueryFn;
+  /** The transport for the casting library search; production uses global `fetch`, a test passes a
+   *  fake so no test reaches the network. */
+  fetch?: typeof fetch;
   /** What a new show is made and registered with; absent in `--show` single mode. */
   newShow?: NewShowDeps;
   /** argv prefix of the setup worker, as `ShowContext.workerCommand` is for the episode worker. */
@@ -1001,6 +1005,37 @@ export function createApp(
     const { pid } = await spawnWorker(ctx, id, run);
     return c.json({ runId: run, pid, ...result });
   });
+
+  // ── casting ───────────────────────────────────────────────────────────────────────────────
+  // Four routes over `server/casting.ts`: the speakers still needing a voice, the ElevenLabs
+  // library search (language pinned from `audio.castingLanguage`; `deps.fetch` is the test seam),
+  // the shortlist file `scripts/audition.py render` reads, and the audition takes. A refusal the
+  // module throws is answered with its own status; anything else is a 500 via `onError`.
+  const castingFetch = deps.fetch ?? fetch;
+  const castingAnswer = async (c: Context, run: () => Promise<Response>): Promise<Response> => {
+    try { return await run(); } catch (err) {
+      if (err instanceof CastingRefusal) return c.json({ error: err.message }, err.status);
+      throw err;
+    }
+  };
+
+  app.get("/api/shows/:show/casting", (c) => castingAnswer(c, async () => c.json({ needs: await castingNeeds(c.get("ctx")) })));
+
+  app.get("/api/shows/:show/casting/search", (c) => castingAnswer(c, async () =>
+    c.json({ voices: await searchLibrary(c.get("ctx"), c.req.query(), castingFetch) })));
+
+  app.post("/api/shows/:show/casting/:slug/shortlist", (c) => castingAnswer(c, async () =>
+    c.json(await writeShortlist(c.get("ctx"), c.req.param("slug"), await readJsonBody(c)))));
+
+  app.get("/api/shows/:show/casting/:slug/takes", (c) => castingAnswer(c, async () =>
+    c.json(await listTakes(c.get("ctx"), c.req.param("slug")))));
+
+  app.get("/api/shows/:show/casting/:slug/takes/:file", (c) => castingAnswer(c, async () => {
+    const { body, contentType } = await openTake(c.get("ctx"), c.req.param("slug"), c.req.param("file"));
+    c.header("Content-Type", contentType);
+    c.header("Cache-Control", "no-store");
+    return c.body(body);
+  }));
 
   // ── the bible ─────────────────────────────────────────────────────────────────────────────
   //
