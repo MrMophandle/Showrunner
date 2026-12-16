@@ -22,6 +22,18 @@ import type { PipelineDescription } from "@showrunner/engine";
  *  `Exclude<RunStatus, "none" | "running" | "archived">`. */
 export type RunStatus = "none" | "running" | "waiting" | "failed" | "crashed" | "completed" | "archived";
 
+/** One unproduced row of the season plan's slate (`Canon/season-*.md` §The slate), as
+ *  `GET /api/shows/:show/slate` serves it. `concept` is the whole Job-of-the-episode cell,
+ *  verbatim; it seeds the New-episode premise as an editable snapshot and is never shown on
+ *  the Board itself. */
+export type SlateRow = {
+  id: string;
+  title: string;
+  status: string;
+  concept: string;
+  words: number;
+};
+
 /** One registered show, as `GET /api/shows` lists it and `GET /api/shows/:show` answers for one.
  *
  *  `key` is the operator's own name for the show, from the registry — the segment every URL
