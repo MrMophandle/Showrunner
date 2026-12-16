@@ -283,6 +283,12 @@ select { min-height: var(--tap); }
 
 .rows { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.5rem; }
 
+/* The slate strip: the season plan's unproduced rows, under the episode rows (spec 2026-12-15). */
+.slate-strip { margin: 1.5rem 0; }
+.slate-head { font-size: 0.9rem; color: var(--fg-dim, inherit); margin: 0 0 0.4rem; }
+.slate-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.slate-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
 .row {
   display: grid;
   grid-template-columns: minmax(16rem, 2fr) minmax(14rem, 2fr) minmax(12rem, 1.6fr) auto;

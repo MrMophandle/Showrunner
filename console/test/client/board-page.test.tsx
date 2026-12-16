@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { EpisodeRow } from "../../shared/types.js";
+import type { EpisodeRow, SlateRow } from "../../shared/types.js";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
 import { Board } from "../../src/pages/Board.js";
 
@@ -89,5 +89,86 @@ describe("the Board's situation line", () => {
     // The chip is the bare word now; the marker's line is the situation sentence.
     expect(screen.getByText("archived")).toBeInTheDocument();
     expect(container.querySelector("p.situation")).toHaveClass("situation-done");
+  });
+});
+
+/** The slate strip (spec 2026-12-15): the season plan's unproduced rows, under the episode rows.
+ *  This is the Board's first and only fetch on mount, so these tests stub `fetch` the way
+ *  `gate-page.test.tsx` does. The earlier tests in this file mount with NO fetch stub, and their
+ *  continuing to pass is itself the spec's claim that a failed slate fetch is a non-event. */
+describe("the Board's slate strip", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const slateRow: SlateRow = {
+    id: "s02e04", title: "The Parts We Don't Use", status: "DRAFT",
+    concept: `**"The Parts We Don't Use"** — The crew takes the pilot to a clinic on the far quay.`,
+    words: 210,
+  };
+
+  function stubSlate(payload: { rows: SlateRow[]; notes: string[] }) {
+    vi.stubGlobal("fetch", (async () =>
+      new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } })
+    ) as typeof fetch);
+  }
+
+  function mountWith(slate: { rows: SlateRow[]; notes: string[] }, over: Partial<ConsoleData> = {}) {
+    stubSlate(slate);
+    const value: ConsoleData = {
+      show: null, showError: null, canAct: true, readOnly: false,
+      rows: [], rowsError: null, rowsLoading: false, refetchRows: () => {},
+      ...over,
+    };
+    return render(
+      <ConsoleContext.Provider value={value}>
+        <MemoryRouter initialEntries={["/shows/harbor"]}>
+          <Routes>
+            <Route path="/shows/:show" element={<Board />} />
+          </Routes>
+        </MemoryRouter>
+      </ConsoleContext.Provider>,
+    );
+  }
+
+  it("renders slate rows under the episodes: id, title, status, concept ready with words", async () => {
+    const { container } = mountWith({ rows: [slateRow], notes: [] });
+    await screen.findByText("s02e04");
+    // Scoped to the strip: the picker in the New-episode form offers the same row as an option.
+    const strip = within(container.querySelector(".slate-strip") as HTMLElement);
+    expect(strip.getByText(/"The Parts We Don't Use"/)).toBeInTheDocument();
+    expect(strip.getByText(/DRAFT/)).toBeInTheDocument();
+    expect(strip.getByText(/concept ready \(210 words\)/)).toBeInTheDocument();
+  });
+
+  it("never contains the concept text", async () => {
+    mountWith({ rows: [slateRow], notes: [] });
+    await screen.findByText("s02e04");
+    expect(screen.queryByText(/clinic on the far quay/)).toBeNull();
+  });
+
+  it("create on a strip row opens the form preselected on that row", async () => {
+    mountWith({ rows: [slateRow], notes: [] });
+    fireEvent.click(await screen.findByRole("button", { name: "create" }));
+    await waitFor(() => { expect(screen.getByLabelText("from the slate")).toHaveValue("s02e04"); });
+    expect(screen.getByLabelText("id")).toHaveValue("s02e04");
+    expect(screen.getByLabelText("premise")).toHaveValue(slateRow.concept);
+  });
+
+  it("a read-only show shows the slate strip without create", async () => {
+    mountWith({ rows: [slateRow], notes: [] }, { canAct: false, readOnly: true });
+    expect(await screen.findByText("s02e04")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "create" })).toBeNull();
+  });
+
+  it("no strip when the slate is empty", async () => {
+    const { container } = mountWith({ rows: [], notes: [] });
+    // The fetch resolves on a microtask; wait a beat, then assert nothing slate-shaped rendered.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container.querySelector(".slate-strip")).toBeNull();
+  });
+
+  it("slate notes render as one quiet line, not an error", async () => {
+    mountWith({ rows: [slateRow], notes: ["couldn't read a row in season-2.md (line 81)"] });
+    expect(await screen.findByText("couldn't read a row in season-2.md (line 81)")).toBeInTheDocument();
+    expect(screen.getByText("couldn't read a row in season-2.md (line 81)")).toHaveClass("quiet");
   });
 });
