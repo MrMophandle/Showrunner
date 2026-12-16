@@ -1,6 +1,6 @@
 # Season slate → episode creator (design)
 
-Status: DRAFT — awaiting Ryan's approval, 2026-12-15.
+Status: APPROVED by Ryan 2026-12-15 ("write the plan").
 
 ## Intent
 
