@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { EpisodeRow } from "../../shared/types.js";
-import { post, showHref, showPath, useConsole, useNow, useShowKey } from "../api.js";
+import type { EpisodeRow, SlateRow } from "../../shared/types.js";
+import { getJson, post, showHref, showPath, useConsole, useNow, useShowKey } from "../api.js";
 import { elapsed, firstLine, quietRow, readOnlyLine, runSituation, showLabel, showReadFailure, stageLabel } from "../projections.js";
 import { NewEpisode } from "../components/NewEpisode.js";
 import { SituationLine } from "../components/SituationLine.js";
@@ -112,6 +112,18 @@ export function Board() {
   const [confirmContinue, setConfirmContinue] = useState<string | null>(null);
   const episodesDir = show?.episodesDir ?? "Episodes";
 
+  // The season plan's unproduced rows (spec 2026-12-15). This is the Board's one fetch on mount,
+  // and any failure is the same non-event as an empty slate: the route answering {rows: [], notes:
+  // []} and the route being unreachable must look identical to the operator.
+  const [slate, setSlate] = useState<{ rows: SlateRow[]; notes: string[] }>({ rows: [], notes: [] });
+  const [preselect, setPreselect] = useState<string | null>(null);
+  function refetchSlate(): void {
+    getJson<{ rows: SlateRow[]; notes: string[] }>(showPath(showKey, "/slate"))
+      .then(setSlate)
+      .catch(() => {});
+  }
+  useEffect(refetchSlate, [showKey]);
+
   async function launch(id: string): Promise<void> {
     setBusy(id);
     setError(null);
@@ -145,7 +157,16 @@ export function Board() {
     <div className="board">
       <div className="board-head">
         <h1>{show === null ? "the board" : `${showLabel(show)} — the board`}</h1>
-        {canAct && <NewEpisode showKey={showKey} episodesDir={episodesDir} onCreated={() => { refetchRows(); }} />}
+        {canAct && (
+          <NewEpisode
+            showKey={showKey}
+            episodesDir={episodesDir}
+            onCreated={() => { refetchRows(); refetchSlate(); }}
+            slate={slate.rows}
+            preselect={preselect}
+            onClose={() => { setPreselect(null); }}
+          />
+        )}
         {readOnly && <p className="action-reason">{readOnlyLine(showKey, "no episode is created here")}</p>}
       </div>
 
@@ -275,6 +296,24 @@ export function Board() {
           );
         })}
       </ul>
+
+      {slate.rows.length > 0 && (
+        <div className="slate-strip">
+          <h2 className="slate-head">on the slate</h2>
+          <ul className="slate-rows">
+            {slate.rows.map((row) => (
+              <li className="slate-row" key={row.id}>
+                <span className="mono row-id">{row.id}</span>
+                {` — "${row.title}" — ${row.status} — concept ready (${row.words} words)`}
+                {canAct && (
+                  <button type="button" className="btn" onClick={() => { setPreselect(row.id); }}>create</button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {slate.notes.map((note) => <p className="quiet" key={note}>{note}</p>)}
+        </div>
+      )}
 
       <p className="legend">
         <span className="chip chip-stage chip-needs">NEEDS something</span> blocked on your own work ·

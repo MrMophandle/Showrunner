@@ -19,6 +19,7 @@ import {
   startBibleRun, unapprovedBibleFiles, type BibleDeps,
 } from "./bible.js";
 import { CastingRefusal, castingNeeds, listTakes, openTake, searchLibrary, writeShortlist } from "./casting.js";
+import { slateRows } from "./slate.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
 import { checkSetupRunId } from "../worker/setup.js";
@@ -1036,6 +1037,12 @@ export function createApp(
     c.header("Cache-Control", "no-store");
     return c.body(body);
   }));
+
+  // ── the season slate ──────────────────────────────────────────────────────────────────────
+  // Read-only: the season plan's unproduced rows, for the Board's slate strip and the
+  // New-episode picker (`server/slate.ts`). The parser is lenient and the route never answers
+  // non-200 for a readable show, so the Board can treat any failure as an empty slate.
+  app.get("/api/shows/:show/slate", async (c) => c.json(await slateRows(c.get("ctx"))));
 
   // ── the bible ─────────────────────────────────────────────────────────────────────────────
   //
