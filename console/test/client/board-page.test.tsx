@@ -172,3 +172,69 @@ describe("the Board's slate strip", () => {
     expect(screen.getByText("couldn't read a row in season-2.md (line 81)")).toHaveClass("quiet");
   });
 });
+
+/** The two Board↔form wiring fixes from the final review (2026-12-15): the strip must not go
+ *  stale after the create it exists to enable (Important 2), and the create button must survive
+ *  a close-and-reopen of the form (Important 3). */
+describe("the Board's slate strip after use", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const slateRow: SlateRow = {
+    id: "s02e04", title: "The Parts We Don't Use", status: "DRAFT",
+    concept: `**"The Parts We Don't Use"** — The crew takes the pilot to a clinic on the far quay.`,
+    words: 210,
+  };
+
+  function mountBoard() {
+    const value: ConsoleData = {
+      show: null, showError: null, canAct: true, readOnly: false,
+      rows: [], rowsError: null, rowsLoading: false, refetchRows: () => {},
+    };
+    return render(
+      <ConsoleContext.Provider value={value}>
+        <MemoryRouter initialEntries={["/shows/harbor"]}>
+          <Routes>
+            <Route path="/shows/:show" element={<Board />} />
+          </Routes>
+        </MemoryRouter>
+      </ConsoleContext.Provider>,
+    );
+  }
+
+  it("creating an episode from the strip refetches the slate, and the row leaves it", async () => {
+    let slateGets = 0;
+    vi.stubGlobal("fetch", (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("/slate")) {
+        slateGets += 1;
+        const rows = slateGets === 1 ? [slateRow] : [];
+        return new Response(JSON.stringify({ rows, notes: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ id: "s02e04" }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch);
+    const { container } = mountBoard();
+    fireEvent.click(await screen.findByRole("button", { name: "create" }));
+    await waitFor(() => { expect(screen.getByLabelText("id")).toHaveValue("s02e04"); });
+    fireEvent.submit(screen.getByRole("button", { name: /create the episode/ }).closest("form")!);
+    await waitFor(() => { expect(container.querySelector(".slate-strip")).toBeNull(); });
+    expect(slateGets).toBe(2);
+  });
+
+  it("create still works after the form is closed: it reopens, prefilled", async () => {
+    vi.stubGlobal("fetch", (async () =>
+      new Response(JSON.stringify({ rows: [slateRow], notes: [] }), { status: 200, headers: { "content-type": "application/json" } })
+    ) as typeof fetch);
+    const { container } = mountBoard();
+    fireEvent.click(await screen.findByRole("button", { name: "create" }));
+    const details = container.querySelector("details.new-episode") as HTMLDetailsElement;
+    await waitFor(() => { expect(details).toHaveAttribute("open"); });
+    // The operator closes the form: the native close flips `open` and fires `toggle`.
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+    await waitFor(() => { expect(details).not.toHaveAttribute("open"); });
+    fireEvent.click(screen.getByRole("button", { name: "create" }));
+    await waitFor(() => { expect(details).toHaveAttribute("open"); });
+    expect(screen.getByLabelText("from the slate")).toHaveValue("s02e04");
+    expect(screen.getByLabelText("id")).toHaveValue("s02e04");
+  });
+});

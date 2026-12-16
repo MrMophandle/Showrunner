@@ -95,11 +95,26 @@ describe("GET /slate", () => {
     expect(body.rows.map((r) => r.id)).toEqual(["s02e04"]);
   });
 
-  it("answers 200 {rows: [], notes: []} with no Canon/season-*.md", async () => {
+  it("answers 200 {rows: [], notes: []} when no season file has a slate section", async () => {
+    // The fixture show seeds a `Canon/season-2.md` with prose and no `## The slate` heading, so
+    // this pins both the sectionless file and the nothing-to-offer payload at the route level.
     const { app } = await slateShow({});
     const res = await app.request(base);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ rows: [], notes: [] });
+  });
+
+  it("a season file that cannot be read becomes a note, never a 500", async () => {
+    // `Canon/season-4.md` as a directory: readFile rejects with EISDIR. The route must still
+    // serve the readable files and answer 200 (final review 2026-12-15, Important 1). Season 4
+    // because the fixture show already seeds a `Canon/season-2.md` of its own (helpers.ts:61).
+    const { root, app } = await slateShow({ "Canon/season-3.md": slateDoc([GOOD_ROW_4]) });
+    await mkdir(path.join(root, "Canon", "season-4.md"), { recursive: true });
+    const res = await app.request(base);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { rows: { id: string }[]; notes: string[] };
+    expect(body.rows.map((r) => r.id)).toEqual(["s03e04"]);
+    expect(body.notes).toEqual(["couldn't read season-4.md"]);
   });
 
   it("merges rows from several season files, sorted by id", async () => {

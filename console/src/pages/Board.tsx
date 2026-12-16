@@ -117,13 +117,12 @@ export function Board() {
   // []} and the route being unreachable must look identical to the operator.
   const [slate, setSlate] = useState<{ rows: SlateRow[]; notes: string[] }>({ rows: [], notes: [] });
   const [preselect, setPreselect] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
+  function refetchSlate(): void {
     getJson<{ rows: SlateRow[]; notes: string[] }>(showPath(showKey, "/slate"))
-      .then((payload) => { if (live) setSlate(payload); })
+      .then(setSlate)
       .catch(() => {});
-    return () => { live = false; };
-  }, [showKey]);
+  }
+  useEffect(refetchSlate, [showKey]);
 
   async function launch(id: string): Promise<void> {
     setBusy(id);
@@ -162,9 +161,10 @@ export function Board() {
           <NewEpisode
             showKey={showKey}
             episodesDir={episodesDir}
-            onCreated={() => { refetchRows(); }}
+            onCreated={() => { refetchRows(); refetchSlate(); }}
             slate={slate.rows}
             preselect={preselect}
+            onClose={() => { setPreselect(null); }}
           />
         )}
         {readOnly && <p className="action-reason">{readOnlyLine(showKey, "no episode is created here")}</p>}

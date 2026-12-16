@@ -22,12 +22,16 @@ import type { SlateRow } from "../../shared/types.js";
  *  a row copies its concept into the premise as a snapshot — the operator's edits after that are
  *  what post, and the slate is never consulted again. `preselect` is the Board's create affordance
  *  reaching in: when it changes to a row's id, the form opens already prefilled on that row. */
-export function NewEpisode({ showKey, episodesDir, onCreated, slate, preselect }: {
+export function NewEpisode({ showKey, episodesDir, onCreated, slate, preselect, onClose }: {
   showKey: string;
   episodesDir: string;
   onCreated: (id: string) => void;
   slate?: SlateRow[];
   preselect?: string | null;
+  /** Called when the operator closes the `<details>`. The Board uses it to reset `preselect` to
+   *  null, so the same strip row's create button works again after a close (final review
+   *  2026-12-15, Important 3: an unchanged `preselect` value fires no effect). */
+  onClose?: () => void;
 }) {
   const [id, setId] = useState("");
   const [premise, setPremise] = useState("");
@@ -75,7 +79,14 @@ export function NewEpisode({ showKey, episodesDir, onCreated, slate, preselect }
   }
 
   return (
-    <details className="new-episode" open={open} onToggle={(e) => { setOpen(e.currentTarget.open); }}>
+    <details
+      className="new-episode"
+      open={open}
+      onToggle={(e) => {
+        setOpen(e.currentTarget.open);
+        if (!e.currentTarget.open) onClose?.();
+      }}
+    >
       <summary>new episode</summary>
       <form
         className="new-episode-form"

@@ -62,7 +62,15 @@ export async function slateRows(ctx: ShowContext): Promise<{ rows: SlateRow[]; n
   for (const name of names) {
     const m = SEASON_FILE.exec(name);
     if (m === null) continue;
-    const text = await readFile(path.join(canonDir, name), "utf8");
+    let text: string;
+    try {
+      text = await readFile(path.join(canonDir, name), "utf8");
+    } catch {
+      // An unreadable season file (EISDIR, EACCES, deleted mid-scan) is one quiet note, never a
+      // 500: the route's never-non-200 promise holds whatever the directory contains.
+      notes.push(`couldn't read ${name}`);
+      continue;
+    }
     const parsed = parseSlate(text, Number(m[1]), name);
     notes.push(...parsed.notes);
     for (const row of parsed.rows) {
