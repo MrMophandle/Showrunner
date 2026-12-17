@@ -45,6 +45,14 @@ import { Verdicts } from "../components/Verdicts.js";
  *  gate is not open at all — long enough to read the sentence that says why. */
 const REDIRECT_MS = 2_000;
 
+/** Mixed-audio seconds per whole-file script word, measured 2026-12-16 against the three episodes
+ *  the ElevenLabs engine has rendered: s02e01 7,355 words → 2685 s, s02e02 4,727 → 1682 s,
+ *  s02e03 3,434 → 1258 s — 0.365 / 0.356 / 0.366 s/word, a ±1.5% spread. The count is the whole
+ *  `script.md`, headers and directions included, because the calibration counted them too; retune
+ *  this constant when a cast or pacing change makes finished episodes drift from the estimate
+ *  (spec: docs/specs/2026-12-16-script-gate-estimate-design.md). */
+const SECONDS_PER_WORD = 0.36;
+
 /** A gate's markdown artifact: the outline, the script, the image sheet, the canon ledger. In a
  *  pane with its own scrollbar, because a script is four hundred lines and the Approve button has
  *  to stay reachable.
@@ -59,7 +67,7 @@ const REDIRECT_MS = 2_000;
  *  and the reader's position inside a four-hundred-line script goes with it. Refetching in place
  *  leaves the old text on screen until the new bytes arrive. `seen` starts at the first `version`,
  *  so the mount's own fetch is not immediately followed by a second one. */
-function MarkdownArtifact({ url, version }: { url: string; version: string }) {
+function MarkdownArtifact({ url, version, audioEstimate = false }: { url: string; version: string; audioEstimate?: boolean }) {
   const file = useTextApi(url);
   const seen = useRef(version);
   useEffect(() => {
@@ -69,7 +77,21 @@ function MarkdownArtifact({ url, version }: { url: string; version: string }) {
   }, [version, file]);
   if (file.error !== null && file.data === null) return <p className="error-line">{file.error}</p>;
   if (file.data === null) return <p className="quiet">reading…</p>;
-  return <Markdown text={file.data} className="pane" />;
+  // Computed in render from the pane's own bytes, so a hand-edit's refetch updates the line with
+  // the text it describes. `wc -w` counting, because that is what SECONDS_PER_WORD was calibrated
+  // against. An empty file gets no estimate: a made-up minimum on an empty script would be a lie.
+  const words = audioEstimate ? file.data.split(/\s+/).filter(Boolean).length : 0;
+  const minutes = Math.max(1, Math.round((words * SECONDS_PER_WORD) / 60));
+  return (
+    <>
+      {audioEstimate && (
+        <p className="quiet mono">
+          {words.toLocaleString("en-US")} words{words > 0 ? ` · ≈${minutes} min of audio` : ""}
+        </p>
+      )}
+      <Markdown text={file.data} className="pane" />
+    </>
+  );
 }
 
 /** A diff artifact — `canon-gate`'s patch. */
@@ -361,7 +383,7 @@ export function Gate() {
                   >edit</Link>
                 )}
               </div>
-              {artifact.kind === "markdown" && <MarkdownArtifact url={artifact.url} version={fileVersions[artifact.path] ?? ""} />}
+              {artifact.kind === "markdown" && <MarkdownArtifact url={artifact.url} version={fileVersions[artifact.path] ?? ""} audioEstimate={view.stepId === "script-gate"} />}
               {artifact.kind === "diff" && <DiffArtifact url={artifact.url} />}
               {(artifact.kind === "json" || artifact.kind === "text") && <TextArtifact url={artifact.url} json={artifact.kind === "json"} label={artifact.label} />}
               {artifact.kind === "audio" && <AudioSeek src={artifact.url} label={artifact.label} />}

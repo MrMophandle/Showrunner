@@ -514,3 +514,33 @@ describe("the casting gate", () => {
     expect("picks" in body).toBe(false);
   });
 });
+
+describe("the script gate's runtime estimate", () => {
+  /** The words-and-runtime line (spec of 2026-12-16): at `script-gate` only, the script pane is
+   *  headed by its whole-file word count and a rough audio runtime at the calibrated
+   *  0.36 s/word — the ratio s02e01–03's mixed WAVs measured against `wc -w script.md`. */
+
+  it("heads the script with its word count and a rough runtime", async () => {
+    // 1,200 words at 0.36 s/word is 432 s, which rounds to 7 min. Four digits, so the
+    // thousands separator is pinned too.
+    disk.script = Array.from({ length: 1200 }, (_, i) => `w${i}`).join(" ");
+    mount(gateView());
+    expect(await screen.findByText("1,200 words · ≈7 min of audio")).toBeInTheDocument();
+  });
+
+  it("offers no estimate at a gate that is not the script gate", async () => {
+    // The same markdown artifact, a different step: the line turns on the step id alone.
+    mount(gateView({ stepId: "canon-gate" }));
+    await screen.findByText(SCRIPT_LINE);
+    expect(screen.queryByText(/min of audio/)).toBeNull();
+    expect(screen.queryByText(/\bwords\b/)).toBeNull();
+  });
+
+  it("reads 0 words and no estimate on an empty script", async () => {
+    // A made-up minimum on an empty script would be a lie, so the clause is dropped.
+    disk.script = "  \n  ";
+    mount(gateView());
+    expect(await screen.findByText("0 words")).toBeInTheDocument();
+    expect(screen.queryByText(/min of audio/)).toBeNull();
+  });
+});
