@@ -21,7 +21,7 @@ import type { ShowContext } from "./show.js";
  *  client has no way to override it. */
 
 export class CastingRefusal extends Error {
-  constructor(readonly status: 400 | 404 | 502 | 503, message: string) { super(message); }
+  constructor(readonly status: 400 | 404 | 409 | 502 | 503, message: string) { super(message); }
 }
 
 export const SLUG_RE = /^[a-z0-9-]+$/;
