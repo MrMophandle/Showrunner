@@ -18,7 +18,7 @@ import {
   answerBibleGate, bibleFile, bibleFilePath, bibleRows, collectingIO, finishBible, saveAnswers,
   startBibleRun, unapprovedBibleFiles, type BibleDeps,
 } from "./bible.js";
-import { CastingRefusal, castingNeeds, listTakes, openTake, searchLibrary, writeShortlist } from "./casting.js";
+import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, startAudition, startCast, writeShortlist } from "./casting.js";
 import { slateRows } from "./slate.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
@@ -208,6 +208,10 @@ export interface AppDeps {
   newShow?: NewShowDeps;
   /** argv prefix of the setup worker, as `ShowContext.workerCommand` is for the episode worker. */
   setupWorkerCommand?: string[];
+  /** argv prefix of `scripts/audition.py` for the casting jobs; production builds
+   *  `uv run --project <engineRoot>/scripts python <engineRoot>/scripts/audition.py`,
+   *  a test passes `["node", FAKE_AUDITION]`. */
+  auditionCommand?: string[];
   /** How the store for a newly registered show is built, so a test can give it the same short
    *  poll its other stores have. */
   makeStore?: (ctx: ShowContext) => RunStore;
@@ -1028,8 +1032,37 @@ export function createApp(
   app.post("/api/shows/:show/casting/:slug/shortlist", (c) => castingAnswer(c, async () =>
     c.json(await writeShortlist(c.get("ctx"), c.req.param("slug"), await readJsonBody(c)))));
 
-  app.get("/api/shows/:show/casting/:slug/takes", (c) => castingAnswer(c, async () =>
-    c.json(await listTakes(c.get("ctx"), c.req.param("slug")))));
+  // The audition click: one POST, one spawned `audition.py render`, one billed render — a live
+  // duplicate is refused 409 inside `startAudition`, and a failed job is only ever re-run by a
+  // fresh click.
+  const auditionCommand = (ctx: ShowContext): string[] => deps.auditionCommand ?? [
+    "uv", "run", "--project", path.join(ctx.engineRoot, "scripts"),
+    "python", path.join(ctx.engineRoot, "scripts", "audition.py"),
+  ];
+  app.post("/api/shows/:show/casting/:slug/auditions", (c) => castingAnswer(c, async () => {
+    const ctx = c.get("ctx");
+    const job = await startAudition(ctx, c.req.param("slug"), await readJsonBody(c), auditionCommand(ctx));
+    return c.json({ job }, 202);
+  }));
+
+  app.post("/api/shows/:show/casting/:slug/cast", (c) => castingAnswer(c, async () => {
+    const ctx = c.get("ctx");
+    const body = await readJsonBody(c);
+    const voiceId = typeof body["voice_id"] === "string" ? body["voice_id"] : "";
+    const direction = typeof body["direction"] === "string" ? body["direction"] : "";
+    const job = await startCast(ctx, c.req.param("slug"), voiceId, direction, auditionCommand(ctx));
+    return c.json({ job }, 202);
+  }));
+
+  app.get("/api/shows/:show/casting/:slug/takes", (c) => castingAnswer(c, async () => {
+    const ctx = c.get("ctx");
+    const slug = c.req.param("slug");
+    return c.json({
+      ...(await listTakes(ctx, slug)),
+      jobs: await readJobs(ctx, slug),
+      lines: await auditionLines(ctx, slug),
+    });
+  }));
 
   app.get("/api/shows/:show/casting/:slug/takes/:file", (c) => castingAnswer(c, async () => {
     const { body, contentType } = await openTake(c.get("ctx"), c.req.param("slug"), c.req.param("file"));

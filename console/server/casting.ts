@@ -1,6 +1,7 @@
 import path from "node:path";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream, openSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import {
   castKey, listEpisodeIds, loadCastIndex, parseCastSection, slugName, voiceReady,
@@ -20,7 +21,7 @@ import type { ShowContext } from "./show.js";
  *  client has no way to override it. */
 
 export class CastingRefusal extends Error {
-  constructor(readonly status: 400 | 404 | 502 | 503, message: string) { super(message); }
+  constructor(readonly status: 400 | 404 | 409 | 502 | 503, message: string) { super(message); }
 }
 
 export const SLUG_RE = /^[a-z0-9-]+$/;
@@ -64,6 +65,22 @@ export async function castingNeeds(ctx: ShowContext): Promise<CastingNeed[]> {
     }
   }
   return needs;
+}
+
+/** A port of `scripts/audition.py:extract_lines`, kept semantically identical so the lines this
+ *  page shows are the lines `audition.py render` will synthesise: quoted spans (straight or curly)
+ *  from the paragraphs where `displayName` appears as a whole word outside the quotes; the `n`
+ *  longest, kept in script order. */
+export function extractAuditionLines(script: string, displayName: string, n: number): string[] {
+  const quoted = /"([^"\n]+)"|“([^”\n]+)”/g;
+  const name = new RegExp(`(?<!\\w)${displayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`);
+  const found: string[] = [];
+  for (const para of script.split(/\n\s*\n/)) {
+    const spans = [...para.matchAll(quoted)].map((m) => (m[1] ?? m[2] ?? "").trim());
+    if (spans.length > 0 && name.test(para.replace(quoted, " "))) found.push(...spans);
+  }
+  const keep = found.map((_, k) => k).sort((a, b) => found[b]!.length - found[a]!.length).slice(0, Math.max(n, 0));
+  return keep.sort((a, b) => a - b).map((k) => found[k]!);
 }
 
 export interface LibraryVoice {
@@ -146,6 +163,228 @@ export async function listTakes(ctx: ShowContext, slug: string): Promise<{ takes
     if ((err as NodeJS.ErrnoException).code !== "ENOENT" && !(err instanceof SyntaxError)) throw err;
   }
   return { takes, log, shortlist };
+}
+
+/** One audition job: `audition.py render` or `audition.py file`, spawned by a click, recorded on
+ *  disk at `Production/casting/<slug>/jobs/<voice_id>.<kind>.json` so state survives the request
+ *  that started it. A billed call is never re-issued automatically: one POST spawns one job, a
+ *  live duplicate is refused upstream in `startAudition`/`startCast`, and nothing here retries. */
+export interface AuditionJob {
+  kind: "render" | "file";
+  state: "queued" | "running" | "done" | "failed";
+  voice_id: string;
+  console_pid: number;
+  pid?: number;
+  started_at: string;
+  finished_at?: string;
+  error?: string;
+}
+
+const VOICE_ID_RE = /^[A-Za-z0-9]+$/;
+const STALE_ERROR = "the render died or the console restarted; audition this voice again";
+
+function jobsDir(ctx: ShowContext, slug: string): string { return path.join(castingDir(ctx, slug), "jobs"); }
+function jobPath(ctx: ShowContext, slug: string, voiceId: string, kind: AuditionJob["kind"]): string {
+  return path.join(jobsDir(ctx, slug), `${voiceId}.${kind}.json`);
+}
+async function writeJob(file: string, job: AuditionJob): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(job, null, 2) + "\n", "utf8");
+}
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+/** Every job on disk for one character, liveness-checked: a `queued` or `running` job owned by
+ *  another console process, or a `running` job whose pid is gone, is rewritten as `failed` — the
+ *  only way a row could otherwise say "rendering…" forever is a console restart mid-render. */
+export async function readJobs(ctx: ShowContext, slug: string): Promise<AuditionJob[]> {
+  const dir = jobsDir(ctx, slug);
+  let names: string[] = [];
+  try { names = await readdir(dir); } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  const jobs: AuditionJob[] = [];
+  for (const name of names.filter((n) => n.endsWith(".json")).sort()) {
+    const file = path.join(dir, name);
+    let job: AuditionJob;
+    try { job = JSON.parse(await readFile(file, "utf8")) as AuditionJob; } catch { continue; }
+    const live = job.state === "queued" || job.state === "running";
+    const foreign = job.console_pid !== process.pid;
+    if (live && foreign) {
+      // Another console's job with nobody to finish it: persist the failure so the state sticks.
+      job = { ...job, state: "failed", finished_at: new Date().toISOString(), error: STALE_ERROR };
+      await writeJob(file, job);
+    } else if (job.state === "running" && (job.pid === undefined || !pidAlive(job.pid))) {
+      // Our own child has exited but `runJob`'s terminal write has not landed yet. Report the gap
+      // without persisting it: a write here races that terminal write and can bury a `done` under
+      // a stale `failed` — the wedge behind the suite's 15s audition timeouts. The next poll reads
+      // whatever `runJob` wrote; only a crashed handler leaves this view permanent.
+      job = { ...job, state: "failed", error: STALE_ERROR };
+    }
+    jobs.push(job);
+  }
+  return jobs;
+}
+
+/** The lines an audition of this character will render, for the page to show: the TypeScript port
+ *  of `extract_lines` over the need's episode script, or `source: "none"` when the character is
+ *  not awaiting a voice, the script is missing, or the prose never names them. */
+export async function auditionLines(ctx: ShowContext, slug: string): Promise<{ source: "script" | "none"; lines: string[] }> {
+  const need = (await castingNeeds(ctx)).find((n) => n.slug === slug);
+  if (need === undefined) return { source: "none", lines: [] };
+  let script: string;
+  try {
+    script = await readFile(path.join(ctx.showRoot, ctx.episodesDir, need.episodeId, "script.md"), "utf8");
+  } catch { return { source: "none", lines: [] }; }
+  const lines = extractAuditionLines(script, need.name, 3);
+  return lines.length > 0 ? { source: "script", lines } : { source: "none", lines: [] };
+}
+
+/** One queue per (show, character): `audition.py` read-modify-writes `audition-log.json`, so two
+ *  concurrent jobs on one character would lose updates. Jobs for different characters run freely. */
+const auditionQueues = new Map<string, Promise<void>>();
+
+/** Reservations close the async gap the on-disk duplicate check leaves open: two POSTs landing in
+ *  the same few milliseconds would both read "no live job" before either had written a job file,
+ *  and both would bill. A reservation is taken synchronously — no await between the check and the
+ *  add — and released when the job leaves the queue, so exactly one of two simultaneous clicks
+ *  spawns a render. Keys are `<showRoot>:<slug>:<voice_id>:<kind>`. */
+const liveReservations = new Set<string>();
+const reservationKey = (ctx: ShowContext, slug: string, voiceId: string, kind: AuditionJob["kind"]): string =>
+  `${ctx.showRoot}:${slug}:${voiceId}:${kind}`;
+function slugHasReservation(ctx: ShowContext, slug: string, kind?: AuditionJob["kind"]): boolean {
+  const prefix = `${ctx.showRoot}:${slug}:`;
+  return [...liveReservations].some((k) => k.startsWith(prefix) && (kind === undefined || k.endsWith(`:${kind}`)));
+}
+
+function enqueueJob(ctx: ShowContext, slug: string, voiceId: string, kind: AuditionJob["kind"], command: string[], argv: string[], queued: AuditionJob): AuditionJob {
+  const key = `${ctx.showRoot}:${slug}`;
+  const prev = auditionQueues.get(key) ?? Promise.resolve();
+  const next = prev
+    .then(() => runJob(ctx, slug, jobPath(ctx, slug, voiceId, kind), command, argv))
+    .catch(() => undefined)
+    .finally(() => { liveReservations.delete(reservationKey(ctx, slug, voiceId, kind)); });
+  auditionQueues.set(key, next);
+  return queued;
+}
+
+async function runJob(ctx: ShowContext, slug: string, jobFile: string, command: string[], argv: string[]): Promise<void> {
+  const outFile = path.join(castingDir(ctx, slug), "audition.out");
+  const before = await stat(outFile).then((s) => s.size).catch(() => 0);
+  const job = JSON.parse(await readFile(jobFile, "utf8")) as AuditionJob;
+  const [cmd, ...pre] = command;
+  if (cmd === undefined) {
+    await writeJob(jobFile, { ...job, state: "failed", finished_at: new Date().toISOString(), error: "the audition command is empty: nothing to spawn" });
+    return;
+  }
+  const fd = openSync(outFile, "a");
+  let child: ReturnType<typeof spawn>;
+  try { child = spawn(cmd, [...pre, ...argv], { stdio: ["ignore", fd, fd] }); } finally { closeSync(fd); }
+  // Attached in the same synchronous block as the spawn: a fast child's `close` can emit during
+  // any await taken first, and an event emitted before its listener exists is simply lost — the
+  // job would sit at `running` forever while the polls painted it failed.
+  const exit = new Promise<number>((resolve) => {
+    child.on("close", (c) => { resolve(c ?? -1); });
+    child.on("error", () => { resolve(-1); });
+  });
+  await writeJob(jobFile, { ...job, state: "running", ...(child.pid !== undefined ? { pid: child.pid } : {}) });
+  const code = await exit;
+  const finished_at = new Date().toISOString();
+  if (code === 0) {
+    await writeJob(jobFile, { ...job, state: "done", ...(child.pid !== undefined ? { pid: child.pid } : {}), finished_at });
+    return;
+  }
+  const text = await readFile(outFile, "utf8").catch(() => "");
+  const tail = text.slice(before).slice(-400).trim();
+  await writeJob(jobFile, {
+    ...job, state: "failed", ...(child.pid !== undefined ? { pid: child.pid } : {}), finished_at,
+    error: `exit ${code}${tail === "" ? "" : `: ${tail}`}`,
+  });
+}
+
+/** The audition click: records the candidate on the shortlist (where `audition.py render` reads
+ *  its `public_owner_id` from), writes pasted lines when the script never names the character,
+ *  and queues one `render` job for that one voice. */
+export async function startAudition(ctx: ShowContext, slug: string, body: Record<string, unknown>, command: string[]): Promise<AuditionJob> {
+  checkSlug(slug);
+  const voice = (typeof body["voice"] === "object" && body["voice"] !== null && !Array.isArray(body["voice"])
+    ? body["voice"] : {}) as Record<string, unknown>;
+  const voiceId = voice["voice_id"];
+  if (typeof voiceId !== "string" || !VOICE_ID_RE.test(voiceId)) {
+    throw new CastingRefusal(400, "voice.voice_id must match /^[A-Za-z0-9]+$/");
+  }
+  // Taken synchronously — the duplicate checks below await, and two clicks in that gap must not
+  // both reach a spawn. Released in enqueueJob's finally, or in the catch below on any refusal.
+  const resKey = reservationKey(ctx, slug, voiceId, "render");
+  if (liveReservations.has(resKey)) throw new CastingRefusal(409, "this voice is already rendering; it appears below when it finishes");
+  liveReservations.add(resKey);
+  try {
+    return await startAuditionReserved(ctx, slug, voiceId, voice, body, command);
+  } catch (err) {
+    liveReservations.delete(resKey);
+    throw err;
+  }
+}
+
+async function startAuditionReserved(ctx: ShowContext, slug: string, voiceId: string, voice: Record<string, unknown>, body: Record<string, unknown>, command: string[]): Promise<AuditionJob> {
+  const need = (await castingNeeds(ctx)).find((n) => n.slug === slug);
+  if (need === undefined) throw new CastingRefusal(409, "this character is not awaiting a voice");
+  if (slugHasReservation(ctx, slug, "file")) throw new CastingRefusal(409, "casting is underway for this character; nothing else renders until it finishes");
+  const jobs = await readJobs(ctx, slug);
+  const castLive = jobs.find((j) => j.kind === "file" && (j.state === "queued" || j.state === "running"));
+  if (castLive !== undefined) throw new CastingRefusal(409, "casting is underway for this character; nothing else renders until it finishes");
+  const duplicate = jobs.find((j) =>
+    j.kind === "render" && j.voice_id === voiceId && (j.state === "queued" || j.state === "running"));
+  if (duplicate !== undefined) throw new CastingRefusal(409, "this voice is already rendering; it appears below when it finishes");
+
+  const dir = castingDir(ctx, slug);
+  await mkdir(dir, { recursive: true });
+  const shortlistFile = path.join(dir, "shortlist.json");
+  let voices: Record<string, unknown>[] = [];
+  try {
+    const cur = JSON.parse(await readFile(shortlistFile, "utf8")) as { voices?: unknown };
+    if (Array.isArray(cur.voices)) voices = cur.voices as Record<string, unknown>[];
+  } catch { /* absent or malformed: start fresh */ }
+  if (!voices.some((v) => v["voice_id"] === voiceId)) voices.push(voice);
+  await writeFile(shortlistFile, JSON.stringify({ written_at: new Date().toISOString(), voices }, null, 2) + "\n", "utf8");
+
+  const argv = ["render", "--character", slug, "--voice", voiceId, "--episode", need.episodeId, "--show-root", ctx.showRoot];
+  const lines = body["lines"];
+  if (typeof lines === "string" && lines.trim() !== "") {
+    const linesFile = path.join(dir, "lines.txt");
+    await writeFile(linesFile, lines, "utf8");
+    argv.push("--text", linesFile);
+  }
+  const queued: AuditionJob = { kind: "render", state: "queued", voice_id: voiceId, console_pid: process.pid, started_at: new Date().toISOString() };
+  await writeJob(jobPath(ctx, slug, voiceId, "render"), queued);
+  return enqueueJob(ctx, slug, voiceId, "render", command, argv, queued);
+}
+
+/** The cast click: queues one `audition.py file` job, which writes the LOCKED seat, deletes the
+ *  losing auditioned voices, calibrates the winner, and commits. Refused while any job for the
+ *  character is live — `file` rewrites `audition-log.json`, the same file a render writes. */
+export async function startCast(ctx: ShowContext, slug: string, voiceId: string, direction: string, command: string[]): Promise<AuditionJob> {
+  checkSlug(slug);
+  if (!VOICE_ID_RE.test(voiceId)) throw new CastingRefusal(400, "voice_id must match /^[A-Za-z0-9]+$/");
+  if (direction.trim() === "") throw new CastingRefusal(400, "a delivery direction is required to cast");
+  // The mirror of startAudition's reservation, same reasoning: no await between check and add.
+  if (slugHasReservation(ctx, slug)) throw new CastingRefusal(409, "casting waits for the current render to finish");
+  const resKey = reservationKey(ctx, slug, voiceId, "file");
+  liveReservations.add(resKey);
+  try {
+    const need = (await castingNeeds(ctx)).find((n) => n.slug === slug);
+    if (need === undefined) throw new CastingRefusal(409, "this character is not awaiting a voice");
+    const live = (await readJobs(ctx, slug)).find((j) => j.state === "queued" || j.state === "running");
+    if (live !== undefined) throw new CastingRefusal(409, "casting waits for the current render to finish");
+    const argv = ["file", "--character", slug, "--voice", voiceId, "--direction", direction, "--episode", need.episodeId, "--show-root", ctx.showRoot];
+    const queued: AuditionJob = { kind: "file", state: "queued", voice_id: voiceId, console_pid: process.pid, started_at: new Date().toISOString() };
+    await writeJob(jobPath(ctx, slug, voiceId, "file"), queued);
+    return enqueueJob(ctx, slug, voiceId, "file", command, argv, queued);
+  } catch (err) {
+    liveReservations.delete(resKey);
+    throw err;
+  }
 }
 
 /** One take as a streamable body, or a refusal. */

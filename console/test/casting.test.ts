@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { createApp } from "../server/app.js";
-import { SHOW_KEY_FIXTURE, appWith, makeShow, writeIn } from "./helpers.js";
+import { extractAuditionLines } from "../server/casting.js";
+import { FAKE_AUDITION, SHOW_KEY_FIXTURE, appWith, makeShow, waitFor, writeIn } from "./helpers.js";
 
 /** The casting routes over the fixture show. The ElevenLabs transport is a fake handed to
  *  `createApp` as `deps.fetch`, so no test reaches the network; the key is a stub that is not a
@@ -160,6 +161,215 @@ describe("casting shortlist and takes", () => {
   it("answers an empty list for a character with no casting directory", async () => {
     const { app } = await castingShow();
     const res = await app.request(`${base}/old-tobias/takes`);
-    expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null });
+    expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] } });
+  });
+});
+
+describe("extractAuditionLines", () => {
+  it("returns the n longest quoted spans, in script order, from paragraphs naming the speaker", () => {
+    const script = [
+      `"Short one," said Fenn.`,
+      `"This is much the longest line Fenn says in the whole script today," said Fenn.`,
+      `Fenn tapped the slate. "A middling line of dialogue, long enough."`,
+      `"A twenty-char-ish line," said Fenn.`,
+    ].join("\n\n");
+    expect(extractAuditionLines(script, "Fenn", 3)).toEqual([
+      "This is much the longest line Fenn says in the whole script today,",
+      "A middling line of dialogue, long enough.",
+      "A twenty-char-ish line,",
+    ]);
+  });
+
+  it("reads curly quotes", () => {
+    expect(extractAuditionLines("\u201cNot much,\u201d said Fenn.", "Fenn", 3)).toEqual(["Not much,"]);
+  });
+
+  it("a name that only appears inside quotes does not attribute the paragraph", () => {
+    expect(extractAuditionLines(`"Fenn is late," said Sarn.`, "Fenn", 3)).toEqual([]);
+  });
+
+  it("a name absent from the script returns no lines", () => {
+    expect(extractAuditionLines(`"Hello there," said Sarn.`, "Fenn", 3)).toEqual([]);
+  });
+});
+
+describe("audition jobs", () => {
+  const SCRIPT = [
+    `"Short one," said Fenn.`,
+    `"This is the longest line Fenn says in the script," said Fenn.`,
+    `"A middle-length line here," said Fenn.`,
+  ].join("\n\n");
+
+  interface TakesBody {
+    takes: { file: string; voice_id: string | null }[];
+    jobs: { kind: string; state: string; voice_id: string; error?: string }[];
+    lines: { source: string; lines: string[] };
+  }
+
+  async function auditionShow() {
+    const root = await makeShow();
+    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: {} }));
+    await writeIn(root, "Episodes/s02e04/outline.md", "## Cast\n- Fenn (guest, speaks)\n- Ward Tech (guest, speaks)\n");
+    await writeIn(root, "Episodes/s02e04/script.md", SCRIPT);
+    const w = await appWith(root);
+    const app = createApp(w.shows, w.stores, { auditionCommand: ["node", FAKE_AUDITION] });
+    return { root, app };
+  }
+  type App = Awaited<ReturnType<typeof auditionShow>>["app"];
+  const postAudition = (app: App, slug: string, body: unknown) =>
+    app.request(`${base}/${slug}/auditions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const takesOf = async (app: App, slug: string): Promise<TakesBody> =>
+    await (await app.request(`${base}/${slug}/takes`)).json() as TakesBody;
+
+  it("an audition click renders takes and lands the job at done", async () => {
+    const { root, app } = await auditionShow();
+    const res = await postAudition(app, "fenn", { voice: { voice_id: "Abc123", public_owner_id: "o1", name: "Alice" } });
+    expect(res.status).toBe(202);
+    const first = await res.json() as { job: { state: string } };
+    expect(["queued", "running"]).toContain(first.job.state);
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "done"), 15000);
+    const body = await takesOf(app, "fenn");
+    expect(body.takes).toEqual([{ file: "Abc123-take1.wav", voice_id: "Abc123" }]);
+    expect(body.jobs).toHaveLength(1);
+    expect(body.jobs[0]).toMatchObject({ kind: "render", voice_id: "Abc123", state: "done" });
+    const shortlist = JSON.parse(await readFile(path.join(root, "Production/casting/fenn/shortlist.json"), "utf8")) as { voices: unknown };
+    expect(shortlist.voices).toEqual([{ voice_id: "Abc123", public_owner_id: "o1", name: "Alice" }]);
+    const argv = (await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    expect(argv).toEqual([{ subcommand: "render", args: { character: "fenn", voice: "Abc123", episode: "s02e04", "show-root": root } }]);
+  });
+
+  it("pasted lines travel as --text", async () => {
+    const { root, app } = await auditionShow();
+    expect((await postAudition(app, "ward-tech", { voice: { voice_id: "Xyz9" }, lines: "This is the defended shape." })).status).toBe(202);
+    try {
+      await waitFor(async () => (await takesOf(app, "ward-tech")).jobs.some((j) => j.state === "done"), 15000);
+    } catch (err) {
+      const read = async (f: string) => await readFile(path.join(root, "Production/casting/ward-tech", f), "utf8").catch((e: NodeJS.ErrnoException) => `<<${e.code}>>`);
+      console.error("PASTED-DIAG job:", await read("jobs/Xyz9.render.json"));
+      console.error("PASTED-DIAG argv:", await read("fake-audition-argv.jsonl"));
+      console.error("PASTED-DIAG out:", await read("audition.out"));
+      console.error("PASTED-DIAG takes:", JSON.stringify(await takesOf(app, "ward-tech")));
+      throw err;
+    }
+    const argv = JSON.parse((await readFile(path.join(root, "Production/casting/ward-tech/fake-audition-argv.jsonl"), "utf8")).trim()) as { args: Record<string, string> };
+    expect(argv.args["text"]).toBe(path.join(root, "Production/casting/ward-tech/lines.txt"));
+    expect(await readFile(path.join(root, "Production/casting/ward-tech/lines.txt"), "utf8")).toBe("This is the defended shape.");
+  });
+
+  it("a failed render reports the stderr tail and stays re-clickable", async () => {
+    vi.stubEnv("FAKE_AUDITION_MODE", "fail");
+    const { app } = await auditionShow();
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(202);
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "failed"), 15000);
+    const failed = await takesOf(app, "fenn");
+    expect(failed.jobs[0]!.error).toContain("boom");
+    vi.unstubAllEnvs();
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(202);
+  });
+
+  it("a second click while the voice renders is refused", async () => {
+    const { root, app } = await auditionShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Abc123.render.json", JSON.stringify(
+      { kind: "render", state: "running", voice_id: "Abc123", console_pid: process.pid, pid: process.pid, started_at: "2026-12-18T00:00:00Z" }));
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(409);
+  });
+
+  it("a running job from a dead console reads as failed", async () => {
+    const { root, app } = await auditionShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Abc123.render.json", JSON.stringify(
+      { kind: "render", state: "running", voice_id: "Abc123", console_pid: process.pid + 1, pid: 4206649, started_at: "2026-12-18T00:00:00Z" }));
+    const body = await takesOf(app, "fenn");
+    expect(body.jobs[0]).toMatchObject({ state: "failed" });
+    expect(body.jobs[0]!.error).toContain("console restarted");
+  });
+
+  it("a character not awaiting a voice is refused", async () => {
+    const { app } = await auditionShow();
+    expect((await postAudition(app, "nobody-here", { voice: { voice_id: "Abc123" } })).status).toBe(409);
+  });
+
+  it("a bad voice id is refused before any path or argv", async () => {
+    const { root, app } = await auditionShow();
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "../x" } })).status).toBe(400);
+    await expect(readFile(path.join(root, "Production/casting/fenn/shortlist.json"), "utf8")).rejects.toThrow();
+  });
+
+  it("an audition is refused while a cast is live", async () => {
+    const { root, app } = await auditionShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Other9.file.json", JSON.stringify(
+      { kind: "file", state: "running", voice_id: "Other9", console_pid: process.pid, pid: process.pid, started_at: "2026-12-18T00:00:00Z" }));
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(409);
+  });
+
+  it("two simultaneous clicks on one voice bill once", async () => {
+    const { root, app } = await auditionShow();
+    const [a, b] = await Promise.all([
+      postAudition(app, "fenn", { voice: { voice_id: "Abc123" } }),
+      postAudition(app, "fenn", { voice: { voice_id: "Abc123" } }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([202, 409]);
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "done"), 15000);
+    const argv = (await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim().split("\n");
+    expect(argv).toHaveLength(1);
+  });
+
+  it("the takes answer carries the script lines", async () => {
+    const { app } = await auditionShow();
+    const fenn = await takesOf(app, "fenn");
+    expect(fenn.lines).toEqual({ source: "script", lines: [
+      "Short one,",
+      "This is the longest line Fenn says in the script,",
+      "A middle-length line here,",
+    ] });
+    const ward = await takesOf(app, "ward-tech");
+    expect(ward.lines).toEqual({ source: "none", lines: [] });
+  });
+});
+
+describe("the cast click", () => {
+  async function castShow() {
+    const root = await makeShow();
+    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: {} }));
+    await writeIn(root, "Episodes/s02e04/outline.md", "## Cast\n- Fenn (guest, speaks)\n");
+    await writeIn(root, "Episodes/s02e04/script.md", `"A line," said Fenn.`);
+    const w = await appWith(root);
+    const app = createApp(w.shows, w.stores, { auditionCommand: ["node", FAKE_AUDITION] });
+    return { root, app };
+  }
+  type App = Awaited<ReturnType<typeof castShow>>["app"];
+  const postCast = (app: App, slug: string, body: unknown) =>
+    app.request(`${base}/${slug}/cast`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const jobsOf = async (app: App, slug: string) =>
+    (await (await app.request(`${base}/${slug}/takes`)).json() as { jobs: { kind: string; state: string; voice_id: string }[] }).jobs;
+
+  it("casting spawns audition.py file with the direction and lands at done", async () => {
+    const { root, app } = await castShow();
+    const res = await postCast(app, "fenn", { voice_id: "Abc123", direction: "clipped and terse, unhurried" });
+    expect(res.status).toBe(202);
+    await waitFor(async () => (await jobsOf(app, "fenn")).some((j) => j.kind === "file" && j.state === "done"), 15000);
+    const argv = JSON.parse((await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim()) as { subcommand: string; args: Record<string, string> };
+    expect(argv).toEqual({ subcommand: "file", args: {
+      character: "fenn", voice: "Abc123", direction: "clipped and terse, unhurried",
+      episode: "s02e04", "show-root": root,
+    } });
+  });
+
+  it("an empty direction is refused", async () => {
+    const { app } = await castShow();
+    const res = await postCast(app, "fenn", { voice_id: "Abc123", direction: "  " });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("a delivery direction is required to cast");
+  });
+
+  it("casting is refused while a render is live", async () => {
+    const { root, app } = await castShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Other9.render.json", JSON.stringify(
+      { kind: "render", state: "running", voice_id: "Other9", console_pid: process.pid, pid: process.pid, started_at: "2026-12-18T00:00:00Z" }));
+    expect((await postCast(app, "fenn", { voice_id: "Abc123", direction: "d" })).status).toBe(409);
+  });
+
+  it("casting a character who is not awaiting a voice is refused", async () => {
+    const { app } = await castShow();
+    expect((await postCast(app, "nobody-here", { voice_id: "Abc123", direction: "d" })).status).toBe(409);
   });
 });
