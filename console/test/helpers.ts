@@ -31,6 +31,9 @@ export const FAKE_WORKER = path.join(here, "fixtures", "fake-worker.mjs");
  *  real worker would have written. */
 export const FAKE_SETUP_WORKER = path.join(here, "fixtures", "fake-setup-worker.mjs");
 
+/** The audition.py stand-in for casting-job tests. */
+export const FAKE_AUDITION = path.join(here, "fixtures", "fake-audition.mjs");
+
 /** The seven gates of the episode pipeline, so `makeShow` can write the message file each one
  *  names. A gate with no message file is a load-time error in `orderSteps`, so a fixture show
  *  that is missing one cannot run at all. */
