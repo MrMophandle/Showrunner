@@ -324,6 +324,13 @@ describe("audition jobs", () => {
     const ward = await takesOf(app, "ward-tech");
     expect(ward.lines).toEqual({ source: "none", lines: [] });
   });
+
+  it("pasted lines come back as their own source once lines.txt exists", async () => {
+    const { root, app } = await auditionShow();
+    await writeIn(root, "Production/casting/ward-tech/lines.txt", "Scan the band, please.\nHold still a moment.\n");
+    const ward = await takesOf(app, "ward-tech");
+    expect(ward.lines).toEqual({ source: "pasted", lines: ["Scan the band, please.", "Hold still a moment."] });
+  });
 });
 
 describe("the cast click", () => {
