@@ -36,11 +36,14 @@ type RowState =
   | { kind: "queued" }
   | { kind: "running" }
   | { kind: "failed"; error: string }
-  | { kind: "ready"; takes: Take[] };
+  | { kind: "ready"; takes: Take[]; castError?: string };
 
 function rowState(voiceId: string, jobs: Job[], takes: Take[]): RowState {
   const own = takes.filter((t) => t.voice_id === voiceId);
-  if (own.length > 0) return { kind: "ready", takes: own };
+  if (own.length > 0) {
+    const file = jobs.find((j) => j.kind === "file" && j.voice_id === voiceId);
+    return { kind: "ready", takes: own, ...(file?.state === "failed" ? { castError: file.error ?? "the cast failed" } : {}) };
+  }
   const render = jobs.find((j) => j.kind === "render" && j.voice_id === voiceId);
   if (render?.state === "queued") return { kind: "queued" };
   if (render?.state === "running") return { kind: "running" };
@@ -76,7 +79,7 @@ export function CastingCharacter() {
   const lines = panel.data?.lines ?? { source: "none" as const, lines: [] };
   const linesNeeded = panel.data !== null && lines.source === "none";
   const jobsLive = jobs.some((j) => j.state === "queued" || j.state === "running");
-  const castDone = jobs.some((j) => j.kind === "file" && j.state === "done");
+  const fileLive = jobs.some((j) => j.kind === "file" && (j.state === "queued" || j.state === "running"));
 
   // Poll while a job is live, so "rendering…" becomes takes without a reload; idle screens are
   // silent. `refetch` is a stable callback (api.ts).
@@ -88,10 +91,20 @@ export function CastingCharacter() {
     return () => { clearInterval(t); };
   }, [jobsLive, refetchPanel]);
 
-  // A finished cast drops this character from the needs list; go back to it.
+  // Only a cast started in this mount steers the screen: a done file job refreshes the needs
+  // list, a failed one frees the button, and navigation waits for the needs refetch to drop the
+  // slug — so a stale done record from an earlier cast steers nothing.
+  const castJobState = castingVoice === null ? null
+    : jobs.find((j) => j.kind === "file" && j.voice_id === castingVoice)?.state ?? null;
   useEffect(() => {
-    if (castDone) { refetchNeeds(); navigate(".."); }
-  }, [castDone, refetchNeeds, navigate]);
+    if (castJobState === "done") refetchNeeds();
+    if (castJobState === "failed") setCastingVoice(null);
+  }, [castJobState, refetchNeeds]);
+  useEffect(() => {
+    if (castingVoice !== null && needs.data !== null && !needs.data.needs.some((n) => n.slug === slug)) {
+      navigate("..", { relative: "path" });
+    }
+  }, [castingVoice, needs.data, slug, navigate]);
 
   async function search(): Promise<void> {
     setSearching(true);
@@ -144,12 +157,12 @@ export function CastingCharacter() {
   }
 
   const title = need?.name ?? slug;
-  const auditionReady = canAct && !alreadyCast && !(linesNeeded && pasted.trim() === "");
+  const auditionReady = canAct && !alreadyCast && !fileLive && castingVoice === null && !(linesNeeded && pasted.trim() === "");
 
   if (alreadyCast) {
     return (
       <main className="casting">
-        <p><Link to=".." className="link-plain">◂ casting</Link></p>
+        <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
         <h1>{title}</h1>
         <p className="quiet">this character has a filed voice.</p>
       </main>
@@ -158,7 +171,7 @@ export function CastingCharacter() {
 
   return (
     <main className="casting">
-      <p><Link to=".." className="link-plain">◂ casting</Link></p>
+      <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
       <h1>{title}</h1>
       {need !== null && (
         <p>
@@ -244,6 +257,7 @@ export function CastingCharacter() {
                 )}
                 {state.kind === "ready" && (
                   <div className="casting-takes">
+                    {state.castError !== undefined && <p className="error-line">{state.castError}</p>}
                     {state.takes.map((t) => (
                       <div key={t.file}>
                         <div className="mono quiet">{t.file}</div>

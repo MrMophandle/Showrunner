@@ -61,8 +61,10 @@ function mountAt(path: string): void {
     <ConsoleContext.Provider value={value}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/shows/:show/casting" element={<Casting />} />
-          <Route path="/shows/:show/casting/:slug" element={<CastingCharacter />} />
+          <Route path="/shows/:show">
+            <Route path="casting" element={<Casting />} />
+            <Route path="casting/:slug" element={<CastingCharacter />} />
+          </Route>
         </Routes>
       </MemoryRouter>
     </ConsoleContext.Provider>,
@@ -138,6 +140,66 @@ describe("one character's casting screen", () => {
     await screen.findByText(/exit 2: boom/);
     expect(screen.getByRole("button", { name: "audition again" })).toBeEnabled();
     expect(served.posts).toHaveLength(0);
+  });
+
+  it("the back link returns to the casting list, not the Board", async () => {
+    stubFetch({ needs: [FENN], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    const back = await screen.findByRole("link", { name: "◂ casting" });
+    expect(back).toHaveAttribute("href", "/shows/harbor/casting");
+  });
+
+  it("a finished cast returns to the casting list", async () => {
+    const take = { file: "Abc123-take1.wav", voice_id: "Abc123" };
+    const served: Served = {
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [take], jobs: [{ kind: "render", state: "done", voice_id: "Abc123" }] }) },
+    };
+    served.onPost = () => {
+      served.takes["fenn"] = panel({ takes: [take], jobs: [
+        { kind: "render", state: "done", voice_id: "Abc123" },
+        { kind: "file", state: "done", voice_id: "Abc123" },
+      ] });
+      served.needs = [];
+    };
+    stubFetch(served);
+    mountAt("/shows/harbor/casting/fenn");
+    fireEvent.change(await screen.findByLabelText("delivery direction"), { target: { value: "d" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cast as Fenn" }));
+    await screen.findByText("casting is clear: every speaking character has a filed voice.");
+  });
+
+  it("a stale done cast record does not bounce a recast screen", async () => {
+    const take = { file: "Abc123-take1.wav", voice_id: "Abc123" };
+    stubFetch({
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [take], jobs: [{ kind: "file", state: "done", voice_id: "OldPick" }] }) },
+    });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByRole("button", { name: "Cast as Fenn" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("heading", { name: "Fenn" })).toBeInTheDocument();
+  });
+
+  it("a failed cast shows its error and frees the cast button", async () => {
+    const take = { file: "Abc123-take1.wav", voice_id: "Abc123" };
+    const served: Served = {
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [take], jobs: [{ kind: "render", state: "done", voice_id: "Abc123" }] }) },
+    };
+    served.onPost = () => {
+      served.takes["fenn"] = panel({ takes: [take], jobs: [
+        { kind: "render", state: "done", voice_id: "Abc123" },
+        { kind: "file", state: "failed", voice_id: "Abc123", error: "exit 1: seat refused" },
+      ] });
+    };
+    stubFetch(served);
+    mountAt("/shows/harbor/casting/fenn");
+    fireEvent.change(await screen.findByLabelText("delivery direction"), { target: { value: "d" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cast as Fenn" }));
+    await screen.findByText(/seat refused/);
+    const button = screen.getByRole("button", { name: "Cast as Fenn" });
+    expect(button).toBeEnabled();
   });
 
   it("a character who already has a voice gets a cleared screen with no spending buttons", async () => {
