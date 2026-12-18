@@ -317,6 +317,23 @@ export async function startAudition(ctx: ShowContext, slug: string, body: Record
   return enqueueJob(ctx, slug, voiceId, "render", command, argv, queued);
 }
 
+/** The cast click: queues one `audition.py file` job, which writes the LOCKED seat, deletes the
+ *  losing auditioned voices, calibrates the winner, and commits. Refused while any job for the
+ *  character is live — `file` rewrites `audition-log.json`, the same file a render writes. */
+export async function startCast(ctx: ShowContext, slug: string, voiceId: string, direction: string, command: string[]): Promise<AuditionJob> {
+  checkSlug(slug);
+  if (!VOICE_ID_RE.test(voiceId)) throw new CastingRefusal(400, "voice_id must match /^[A-Za-z0-9]+$/");
+  if (direction.trim() === "") throw new CastingRefusal(400, "a delivery direction is required to cast");
+  const need = (await castingNeeds(ctx)).find((n) => n.slug === slug);
+  if (need === undefined) throw new CastingRefusal(409, "this character is not awaiting a voice");
+  const live = (await readJobs(ctx, slug)).find((j) => j.state === "queued" || j.state === "running");
+  if (live !== undefined) throw new CastingRefusal(409, "casting waits for the current render to finish");
+  const argv = ["file", "--character", slug, "--voice", voiceId, "--direction", direction, "--episode", need.episodeId, "--show-root", ctx.showRoot];
+  const queued: AuditionJob = { kind: "file", state: "queued", voice_id: voiceId, console_pid: process.pid, started_at: new Date().toISOString() };
+  await writeJob(jobPath(ctx, slug, voiceId, "file"), queued);
+  return enqueueJob(ctx, slug, voiceId, "file", command, argv, queued);
+}
+
 /** One take as a streamable body, or a refusal. */
 export async function openTake(ctx: ShowContext, slug: string, file: string): Promise<{ body: ReadableStream; contentType: string }> {
   const dir = castingDir(ctx, slug);

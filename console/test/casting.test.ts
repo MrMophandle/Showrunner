@@ -297,3 +297,51 @@ describe("audition jobs", () => {
     expect(ward.lines).toEqual({ source: "none", lines: [] });
   });
 });
+
+describe("the cast click", () => {
+  async function castShow() {
+    const root = await makeShow();
+    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: {} }));
+    await writeIn(root, "Episodes/s02e04/outline.md", "## Cast\n- Fenn (guest, speaks)\n");
+    await writeIn(root, "Episodes/s02e04/script.md", `"A line," said Fenn.`);
+    const w = await appWith(root);
+    const app = createApp(w.shows, w.stores, { auditionCommand: ["node", FAKE_AUDITION] });
+    return { root, app };
+  }
+  type App = Awaited<ReturnType<typeof castShow>>["app"];
+  const postCast = (app: App, slug: string, body: unknown) =>
+    app.request(`${base}/${slug}/cast`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const jobsOf = async (app: App, slug: string) =>
+    (await (await app.request(`${base}/${slug}/takes`)).json() as { jobs: { kind: string; state: string; voice_id: string }[] }).jobs;
+
+  it("casting spawns audition.py file with the direction and lands at done", async () => {
+    const { root, app } = await castShow();
+    const res = await postCast(app, "fenn", { voice_id: "Abc123", direction: "clipped and terse, unhurried" });
+    expect(res.status).toBe(202);
+    await waitFor(async () => (await jobsOf(app, "fenn")).some((j) => j.kind === "file" && j.state === "done"));
+    const argv = JSON.parse((await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim()) as { subcommand: string; args: Record<string, string> };
+    expect(argv).toEqual({ subcommand: "file", args: {
+      character: "fenn", voice: "Abc123", direction: "clipped and terse, unhurried",
+      episode: "s02e04", "show-root": root,
+    } });
+  });
+
+  it("an empty direction is refused", async () => {
+    const { app } = await castShow();
+    const res = await postCast(app, "fenn", { voice_id: "Abc123", direction: "  " });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("a delivery direction is required to cast");
+  });
+
+  it("casting is refused while a render is live", async () => {
+    const { root, app } = await castShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Other9.render.json", JSON.stringify(
+      { kind: "render", state: "running", voice_id: "Other9", console_pid: process.pid, pid: process.pid, started_at: "2026-12-18T00:00:00Z" }));
+    expect((await postCast(app, "fenn", { voice_id: "Abc123", direction: "d" })).status).toBe(409);
+  });
+
+  it("casting a character who is not awaiting a voice is refused", async () => {
+    const { app } = await castShow();
+    expect((await postCast(app, "nobody-here", { voice_id: "Abc123", direction: "d" })).status).toBe(409);
+  });
+});

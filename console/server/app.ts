@@ -18,7 +18,7 @@ import {
   answerBibleGate, bibleFile, bibleFilePath, bibleRows, collectingIO, finishBible, saveAnswers,
   startBibleRun, unapprovedBibleFiles, type BibleDeps,
 } from "./bible.js";
-import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, startAudition, writeShortlist } from "./casting.js";
+import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, startAudition, startCast, writeShortlist } from "./casting.js";
 import { slateRows } from "./slate.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
@@ -1042,6 +1042,15 @@ export function createApp(
   app.post("/api/shows/:show/casting/:slug/auditions", (c) => castingAnswer(c, async () => {
     const ctx = c.get("ctx");
     const job = await startAudition(ctx, c.req.param("slug"), await readJsonBody(c), auditionCommand(ctx));
+    return c.json({ job }, 202);
+  }));
+
+  app.post("/api/shows/:show/casting/:slug/cast", (c) => castingAnswer(c, async () => {
+    const ctx = c.get("ctx");
+    const body = await readJsonBody(c);
+    const voiceId = typeof body["voice_id"] === "string" ? body["voice_id"] : "";
+    const direction = typeof body["direction"] === "string" ? body["direction"] : "";
+    const job = await startCast(ctx, c.req.param("slug"), voiceId, direction, auditionCommand(ctx));
     return c.json({ job }, 202);
   }));
 
