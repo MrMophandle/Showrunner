@@ -66,6 +66,22 @@ export async function castingNeeds(ctx: ShowContext): Promise<CastingNeed[]> {
   return needs;
 }
 
+/** A port of `scripts/audition.py:extract_lines`, kept semantically identical so the lines this
+ *  page shows are the lines `audition.py render` will synthesise: quoted spans (straight or curly)
+ *  from the paragraphs where `displayName` appears as a whole word outside the quotes; the `n`
+ *  longest, kept in script order. */
+export function extractAuditionLines(script: string, displayName: string, n: number): string[] {
+  const quoted = /"([^"\n]+)"|“([^”\n]+)”/g;
+  const name = new RegExp(`(?<!\\w)${displayName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`);
+  const found: string[] = [];
+  for (const para of script.split(/\n\s*\n/)) {
+    const spans = [...para.matchAll(quoted)].map((m) => (m[1] ?? m[2] ?? "").trim());
+    if (spans.length > 0 && name.test(para.replace(quoted, " "))) found.push(...spans);
+  }
+  const keep = found.map((_, k) => k).sort((a, b) => found[b]!.length - found[a]!.length).slice(0, Math.max(n, 0));
+  return keep.sort((a, b) => a - b).map((k) => found[k]!);
+}
+
 export interface LibraryVoice {
   voice_id: unknown; public_owner_id: unknown; name: unknown; description: unknown; labels: unknown; preview_url: unknown;
 }

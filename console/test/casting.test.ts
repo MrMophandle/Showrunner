@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { createApp } from "../server/app.js";
+import { extractAuditionLines } from "../server/casting.js";
 import { SHOW_KEY_FIXTURE, appWith, makeShow, writeIn } from "./helpers.js";
 
 /** The casting routes over the fixture show. The ElevenLabs transport is a fake handed to
@@ -161,5 +162,33 @@ describe("casting shortlist and takes", () => {
     const { app } = await castingShow();
     const res = await app.request(`${base}/old-tobias/takes`);
     expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null });
+  });
+});
+
+describe("extractAuditionLines", () => {
+  it("returns the n longest quoted spans, in script order, from paragraphs naming the speaker", () => {
+    const script = [
+      `"Short one," said Fenn.`,
+      `"This is much the longest line Fenn says in the whole script today," said Fenn.`,
+      `Fenn tapped the slate. "A middling line of dialogue, long enough."`,
+      `"A twenty-char-ish line," said Fenn.`,
+    ].join("\n\n");
+    expect(extractAuditionLines(script, "Fenn", 3)).toEqual([
+      "This is much the longest line Fenn says in the whole script today,",
+      "A middling line of dialogue, long enough.",
+      "A twenty-char-ish line,",
+    ]);
+  });
+
+  it("reads curly quotes", () => {
+    expect(extractAuditionLines("\u201cNot much,\u201d said Fenn.", "Fenn", 3)).toEqual(["Not much,"]);
+  });
+
+  it("a name that only appears inside quotes does not attribute the paragraph", () => {
+    expect(extractAuditionLines(`"Fenn is late," said Sarn.`, "Fenn", 3)).toEqual([]);
+  });
+
+  it("a name absent from the script returns no lines", () => {
+    expect(extractAuditionLines(`"Hello there," said Sarn.`, "Fenn", 3)).toEqual([]);
   });
 });
