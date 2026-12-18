@@ -294,6 +294,25 @@ describe("audition jobs", () => {
     await expect(readFile(path.join(root, "Production/casting/fenn/shortlist.json"), "utf8")).rejects.toThrow();
   });
 
+  it("an audition is refused while a cast is live", async () => {
+    const { root, app } = await auditionShow();
+    await writeIn(root, "Production/casting/fenn/jobs/Other9.file.json", JSON.stringify(
+      { kind: "file", state: "running", voice_id: "Other9", console_pid: process.pid, pid: process.pid, started_at: "2026-12-18T00:00:00Z" }));
+    expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(409);
+  });
+
+  it("two simultaneous clicks on one voice bill once", async () => {
+    const { root, app } = await auditionShow();
+    const [a, b] = await Promise.all([
+      postAudition(app, "fenn", { voice: { voice_id: "Abc123" } }),
+      postAudition(app, "fenn", { voice: { voice_id: "Abc123" } }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([202, 409]);
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "done"), 15000);
+    const argv = (await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim().split("\n");
+    expect(argv).toHaveLength(1);
+  });
+
   it("the takes answer carries the script lines", async () => {
     const { app } = await auditionShow();
     const fenn = await takesOf(app, "fenn");
