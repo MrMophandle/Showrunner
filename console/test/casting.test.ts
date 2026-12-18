@@ -241,7 +241,16 @@ describe("audition jobs", () => {
   it("pasted lines travel as --text", async () => {
     const { root, app } = await auditionShow();
     expect((await postAudition(app, "ward-tech", { voice: { voice_id: "Xyz9" }, lines: "This is the defended shape." })).status).toBe(202);
-    await waitFor(async () => (await takesOf(app, "ward-tech")).jobs.some((j) => j.state === "done"), 15000);
+    try {
+      await waitFor(async () => (await takesOf(app, "ward-tech")).jobs.some((j) => j.state === "done"), 15000);
+    } catch (err) {
+      const read = async (f: string) => await readFile(path.join(root, "Production/casting/ward-tech", f), "utf8").catch((e: NodeJS.ErrnoException) => `<<${e.code}>>`);
+      console.error("PASTED-DIAG job:", await read("jobs/Xyz9.render.json"));
+      console.error("PASTED-DIAG argv:", await read("fake-audition-argv.jsonl"));
+      console.error("PASTED-DIAG out:", await read("audition.out"));
+      console.error("PASTED-DIAG takes:", JSON.stringify(await takesOf(app, "ward-tech")));
+      throw err;
+    }
     const argv = JSON.parse((await readFile(path.join(root, "Production/casting/ward-tech/fake-audition-argv.jsonl"), "utf8")).trim()) as { args: Record<string, string> };
     expect(argv.args["text"]).toBe(path.join(root, "Production/casting/ward-tech/lines.txt"));
     expect(await readFile(path.join(root, "Production/casting/ward-tech/lines.txt"), "utf8")).toBe("This is the defended shape.");
