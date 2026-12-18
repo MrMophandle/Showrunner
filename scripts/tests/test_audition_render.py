@@ -168,6 +168,36 @@ def test_ensure_voice_adds_from_shortlist_owner(monkeypatch):
     assert "public_owner_id" in str(exc.value)
 
 
+def test_ensure_voice_treats_400_voice_not_found_as_absent(monkeypatch):
+    # The live API answers 400 with code "voice_not_found" — not 404 — when a library
+    # voice is not yet in the workspace (observed 2026-12-18 on GET /v1/voices/<id>).
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key-not-real")
+    calls = []
+    lookup_body = (b'{"detail":{"type":"not_found","code":"voice_not_found",'
+                   b'"message":"A voice with ID \'vox1\' was not found.","status":"voice_not_found"}}')
+
+    def fake_transport(url, body, headers, method=None):
+        calls.append((method or ("POST" if body is not None else "GET"), url, body))
+        if body is None:
+            return 400, {}, lookup_body
+        return 200, {}, b'{"voice_id": "vox1"}'
+    monkeypatch.setattr(el, "transport", fake_transport)
+
+    log = {"name": "Warm Clear"}
+    audition.ensure_voice("vox1", "owner9", log)
+    assert calls[1][0:2] == ("POST", "https://api.elevenlabs.io/v1/voices/add/owner9/vox1")
+    assert log["added"] is True
+
+
+def test_ensure_voice_still_fails_on_other_400s(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(el, "transport",
+                        lambda *a, **k: (400, {}, b'{"detail":{"code":"invalid_api_key"}}'))
+    with pytest.raises(SystemExit) as exc:
+        audition.ensure_voice("vox1", "owner9", {})
+    assert "voice lookup" in str(exc.value)
+
+
 def _shortlisted_show(show, monkeypatch, add_body):
     def fake_transport(url, body, headers, method=None):
         if body is None:

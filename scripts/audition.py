@@ -112,7 +112,15 @@ def ensure_voice(voice_id: str, owner_id: str | None, log: dict) -> None:
     status, _, raw = el.transport(f"{API_ROOT}/v1/voices/{vid}", None, headers)
     if status == 200:
         return
-    if status != 404:
+    # The live API signals "not in the workspace" as 400 with code voice_not_found
+    # (observed 2026-12-18), not as the 404 its docs suggest; both mean: add it.
+    absent = status == 404
+    if status == 400:
+        try:
+            absent = json.loads(raw)["detail"]["code"] == "voice_not_found"
+        except (ValueError, KeyError, TypeError):
+            pass
+    if not absent:
         fail(f"voice lookup for {voice_id} returned HTTP {status}: "
              f"{raw[:200].decode('utf-8', errors='replace')}")
     if not owner_id:
