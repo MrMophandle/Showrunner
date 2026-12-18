@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { post, showPath, useApi, useConsole, useShowKey } from "../api.js";
 
-/** One character's casting screen — the guided flow (spec 2026-12-18): search the library, click a
- *  candidate to render their script lines in that voice immediately, preview the takes on the row,
- *  and cast the winner. Every row is one state machine over the server's job records; the screen
- *  polls the takes route while a job is live and stops when idle. The audition and cast buttons
- *  each spawn one billed `audition.py` job on the server — a failed job waits for a fresh click,
- *  never an automatic retry. */
+/** One character's casting screen — the guided flow (spec 2026-12-18, reflowed per the UX review
+ *  of the same date): the page reads in the order the flow consumes its inputs. First what the
+ *  audition needs (the lines, then the library search), then what the cast needs (the delivery
+ *  direction, directly above the voice rows whose cast buttons it gates). Every row is one state
+ *  machine over the server's job records; the screen polls the takes route while a job is live
+ *  and stops when idle. The audition and cast buttons each spawn one billed `audition.py` job on
+ *  the server — a failed job waits for a fresh click, never an automatic retry. */
 
 interface Need { slug: string; name: string; episodeId: string; tags: string[] }
 interface Candidate {
@@ -18,7 +19,7 @@ interface Take { file: string; voice_id: string | null }
 interface Job { kind: "render" | "file"; state: "queued" | "running" | "done" | "failed"; voice_id: string; error?: string }
 interface Panel {
   takes: Take[]; log: unknown; shortlist: { voices?: Candidate[] } | null;
-  jobs: Job[]; lines: { source: "script" | "none"; lines: string[] };
+  jobs: Job[]; lines: { source: "script" | "pasted" | "none"; lines: string[] };
 }
 
 function labelText(labels: Candidate["labels"]): string {
@@ -60,8 +61,16 @@ export function CastingCharacter() {
   const needs = useApi<{ needs: Need[] }>(showPath(showKey, "/casting"));
   const panel = useApi<Panel>(showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes`));
 
-  const [direction, setDirection] = useState("");
+  // The direction draft survives a reload: it lives in the visible box and files nothing by
+  // itself. Removed when a cast lands, since the seat carries the direction from then on.
+  const draftKey = `casting-direction:${showKey}:${slug}`;
+  const [direction, setDirectionState] = useState(() => localStorage.getItem(draftKey) ?? "");
+  const setDirection = (v: string): void => {
+    setDirectionState(v);
+    try { localStorage.setItem(draftKey, v); } catch { /* a full store only loses the draft */ }
+  };
   const [pasted, setPasted] = useState("");
+  const [prefilled, setPrefilled] = useState(false);
   const [q, setQ] = useState("");
   const [gender, setGender] = useState("");
   const [age, setAge] = useState("");
@@ -69,7 +78,7 @@ export function CastingCharacter() {
   const [voices, setVoices] = useState<Candidate[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [actError, setActError] = useState<string | null>(null);
+  const [actError, setActError] = useState<{ voiceId: string | null; message: string } | null>(null);
   const [castingVoice, setCastingVoice] = useState<string | null>(null);
 
   const need = needs.data?.needs.find((n) => n.slug === slug) ?? null;
@@ -77,9 +86,17 @@ export function CastingCharacter() {
   const jobs = panel.data?.jobs ?? [];
   const takes = panel.data?.takes ?? [];
   const lines = panel.data?.lines ?? { source: "none" as const, lines: [] };
-  const linesNeeded = panel.data !== null && lines.source === "none";
+  const linesNeeded = panel.data !== null && lines.source !== "script";
   const jobsLive = jobs.some((j) => j.state === "queued" || j.state === "running");
   const fileLive = jobs.some((j) => j.kind === "file" && (j.state === "queued" || j.state === "running"));
+
+  // Lines pasted before a reload come back from the server; fill the box with them once, when the
+  // panel first loads, so the operator is not asked to re-paste what the auditions already read.
+  useEffect(() => {
+    if (prefilled || panel.data === null) return;
+    setPrefilled(true);
+    if (lines.source === "pasted" && pasted === "") setPasted(lines.lines.join("\n"));
+  }, [prefilled, panel.data, lines, pasted]);
 
   // Poll while a job is live, so "rendering…" becomes takes without a reload; idle screens are
   // silent. `refetch` is a stable callback (api.ts).
@@ -97,9 +114,12 @@ export function CastingCharacter() {
   const castJobState = castingVoice === null ? null
     : jobs.find((j) => j.kind === "file" && j.voice_id === castingVoice)?.state ?? null;
   useEffect(() => {
-    if (castJobState === "done") refetchNeeds();
+    if (castJobState === "done") {
+      refetchNeeds();
+      try { localStorage.removeItem(draftKey); } catch { /* nothing to lose */ }
+    }
     if (castJobState === "failed") setCastingVoice(null);
-  }, [castJobState, refetchNeeds]);
+  }, [castJobState, refetchNeeds, draftKey]);
   useEffect(() => {
     if (castingVoice !== null && needs.data !== null && !needs.data.needs.some((n) => n.slug === slug)) {
       navigate("..", { relative: "path" });
@@ -126,27 +146,29 @@ export function CastingCharacter() {
     }
   }
 
-  async function act(run: () => Promise<unknown>): Promise<void> {
+  // A refused click explains itself on the row that was clicked; the page-top slot is only for
+  // errors with no row.
+  async function act(voiceId: string | null, run: () => Promise<unknown>): Promise<void> {
     setActError(null);
     try { await run(); } catch (err) {
-      setActError(err instanceof Error ? err.message : String(err));
+      setActError({ voiceId, message: err instanceof Error ? err.message : String(err) });
       setCastingVoice(null);
     }
     refetchPanel();
   }
 
-  const audition = (voice: Candidate) => act(() => post(
+  const audition = (voice: Candidate) => act(voice.voice_id, () => post(
     showPath(showKey, `/casting/${encodeURIComponent(slug)}/auditions`),
     linesNeeded ? { voice, lines: pasted } : { voice },
   ));
   const cast = (voiceId: string) => {
     setCastingVoice(voiceId);
-    return act(() => post(showPath(showKey, `/casting/${encodeURIComponent(slug)}/cast`), { voice_id: voiceId, direction }));
+    return act(voiceId, () => post(showPath(showKey, `/casting/${encodeURIComponent(slug)}/cast`), { voice_id: voiceId, direction }));
   };
 
-  // One row per voice: everything auditioned before (the saved shortlist), then new search results,
-  // then any job or take whose voice the shortlist lost — deduped, so a searched voice that is
-  // already rendering shows its real state.
+  // One row per voice — everything auditioned before (the saved shortlist), new search results,
+  // and any job or take whose voice the shortlist lost — deduped, then grouped: money has been
+  // spent on "auditioned voices"; "search results" are fresh candidates.
   const rows = new Map<string, Candidate>();
   for (const v of savedVoices(panel.data?.shortlist ?? null)) rows.set(v.voice_id, v);
   for (const v of voices ?? []) if (!rows.has(v.voice_id)) rows.set(v.voice_id, v);
@@ -155,6 +177,11 @@ export function CastingCharacter() {
       rows.set(id, { voice_id: id, public_owner_id: null, name: null, description: null, labels: null, preview_url: null });
     }
   }
+  const auditionedIds = new Set<string>(savedVoices(panel.data?.shortlist ?? null).map((v) => v.voice_id));
+  for (const j of jobs) auditionedIds.add(j.voice_id);
+  for (const t of takes) if (t.voice_id !== null) auditionedIds.add(t.voice_id);
+  const auditioned = [...rows.values()].filter((v) => auditionedIds.has(v.voice_id));
+  const searchRows = [...rows.values()].filter((v) => !auditionedIds.has(v.voice_id));
 
   const title = need?.name ?? slug;
   const auditionReady = canAct && !alreadyCast && !fileLive && castingVoice === null && !(linesNeeded && pasted.trim() === "");
@@ -169,6 +196,63 @@ export function CastingCharacter() {
     );
   }
 
+  const renderRow = (v: Candidate) => {
+    const state = rowState(v.voice_id, jobs, takes);
+    return (
+      <li key={v.voice_id} className="casting-candidate">
+        <strong>{v.name ?? v.voice_id}</strong>{" "}
+        <span className="quiet">{labelText(v.labels)}</span>
+        {v.description !== null && <p>{v.description}</p>}
+        {v.preview_url !== null && (
+          <div>
+            <div className="quiet">library preview</div>
+            <audio controls preload="none" src={v.preview_url} />
+          </div>
+        )}
+        {state.kind === "idle" && (
+          <div>
+            <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
+              audition this voice
+            </button>
+            {linesNeeded && pasted.trim() === "" && <span className="quiet"> paste the audition lines above first</span>}
+          </div>
+        )}
+        {state.kind === "queued" && <p className="quiet">waiting to render</p>}
+        {state.kind === "running" && <p className="quiet">rendering…</p>}
+        {state.kind === "failed" && (
+          <div>
+            <p className="error-line">{state.error}</p>
+            <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
+              audition again
+            </button>
+          </div>
+        )}
+        {state.kind === "ready" && (
+          <div className="casting-takes">
+            {state.castError !== undefined && <p className="error-line">{state.castError}</p>}
+            <div className="quiet">takes in this voice</div>
+            {state.takes.map((t) => (
+              <div key={t.file}>
+                <div className="mono quiet">{t.file}</div>
+                <audio controls preload="none" src={showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes/${encodeURIComponent(t.file)}`)} />
+              </div>
+            ))}
+            <p className="quiet">casting locks this voice in and deletes the other auditioned voices.</p>
+            <button
+              type="button" className="btn btn-primary"
+              disabled={!canAct || direction.trim() === "" || castingVoice !== null}
+              onClick={() => { void cast(v.voice_id); }}
+            >
+              {castingVoice === v.voice_id ? "casting…" : `Cast as ${title}`}
+            </button>
+            {direction.trim() === "" && <span className="quiet"> write the delivery direction above first</span>}
+          </div>
+        )}
+        {actError !== null && actError.voiceId === v.voice_id && <p className="error-line">{actError.message}</p>}
+      </li>
+    );
+  };
+
   return (
     <main className="casting">
       <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
@@ -182,27 +266,24 @@ export function CastingCharacter() {
       )}
       {needs.error !== null && <p className="error-line">{needs.error}</p>}
       {panel.error !== null && <p className="error-line">{panel.error}</p>}
-      {actError !== null && <p className="error-line">{actError}</p>}
+      {actError !== null && actError.voiceId === null && <p className="error-line">{actError.message}</p>}
 
       {panel.data !== null && lines.source === "script" && (
         <section className="casting-lines">
           <h3>auditions render these script lines</h3>
-          <ul className="plain-list quiet">{lines.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+          <ul className="plain-list quiet">{lines.lines.map((l, i) => <li key={`${i}-${l}`}>{l}</li>)}</ul>
         </section>
       )}
       {linesNeeded && (
         <section className="casting-lines">
           <h3>audition lines</h3>
           <p className="quiet">the script never names this character's lines; paste the lines to audition</p>
-          <textarea aria-label="audition lines" value={pasted} onChange={(e) => { setPasted(e.target.value); }} />
+          <textarea className="auto-textarea" aria-label="audition lines" value={pasted} onChange={(e) => { setPasted(e.target.value); }} />
+          {lines.source === "pasted" && (
+            <p className="quiet">auditions already rendered read the lines pasted at the time; changing the lines changes only new auditions.</p>
+          )}
         </section>
       )}
-
-      <section className="casting-direction">
-        <h3>delivery direction</h3>
-        <p className="quiet">how the lines should be read — required to cast</p>
-        <textarea aria-label="delivery direction" value={direction} onChange={(e) => { setDirection(e.target.value); }} />
-      </section>
 
       <section className="casting-search">
         <h2>search the voice library</h2>
@@ -225,58 +306,30 @@ export function CastingCharacter() {
         </form>
         {searchError !== null && <p className="error-line">{searchError}</p>}
         {voices !== null && voices.length === 0 && <p className="quiet">the library returned no voices for that search.</p>}
+        {voices !== null && voices.length === 1 && <p className="quiet">the library returned one voice; it is listed below.</p>}
+        {voices !== null && voices.length > 1 && <p className="quiet">the library returned {voices.length} voices; they are listed below.</p>}
+      </section>
+
+      <section className="casting-direction">
+        <h2>delivery direction</h2>
+        <p className="quiet">how the lines should be read — required to cast</p>
+        <textarea className="auto-textarea" aria-label="delivery direction" value={direction} onChange={(e) => { setDirection(e.target.value); }} />
       </section>
 
       <section className="casting-voices">
-        <ul className="plain-list">
-          {[...rows.values()].map((v) => {
-            const state = rowState(v.voice_id, jobs, takes);
-            return (
-              <li key={v.voice_id} className="casting-candidate">
-                <strong>{v.name ?? v.voice_id}</strong>{" "}
-                <span className="quiet">{labelText(v.labels)}</span>
-                {v.description !== null && <p>{v.description}</p>}
-                {v.preview_url !== null && <audio controls preload="none" src={v.preview_url} />}
-                {state.kind === "idle" && (
-                  <div>
-                    <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
-                      audition this voice
-                    </button>
-                    {linesNeeded && pasted.trim() === "" && <span className="quiet"> paste the audition lines above first</span>}
-                  </div>
-                )}
-                {state.kind === "queued" && <p className="quiet">waiting to render</p>}
-                {state.kind === "running" && <p className="quiet">rendering…</p>}
-                {state.kind === "failed" && (
-                  <div>
-                    <p className="error-line">{state.error}</p>
-                    <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
-                      audition again
-                    </button>
-                  </div>
-                )}
-                {state.kind === "ready" && (
-                  <div className="casting-takes">
-                    {state.castError !== undefined && <p className="error-line">{state.castError}</p>}
-                    {state.takes.map((t) => (
-                      <div key={t.file}>
-                        <div className="mono quiet">{t.file}</div>
-                        <audio controls preload="none" src={showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes/${encodeURIComponent(t.file)}`)} />
-                      </div>
-                    ))}
-                    <button
-                      type="button" className="btn btn-primary"
-                      disabled={!canAct || direction.trim() === "" || castingVoice !== null}
-                      onClick={() => { void cast(v.voice_id); }}
-                    >
-                      {castingVoice === v.voice_id ? "casting…" : `Cast as ${title}`}
-                    </button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        {fileLive && <p className="quiet">casting is underway; auditions wait until it finishes.</p>}
+        {auditioned.length > 0 && (
+          <>
+            <h3>auditioned voices</h3>
+            <ul className="plain-list">{auditioned.map(renderRow)}</ul>
+          </>
+        )}
+        {searchRows.length > 0 && (
+          <>
+            <h3>search results</h3>
+            <ul className="plain-list">{searchRows.map(renderRow)}</ul>
+          </>
+        )}
       </section>
     </main>
   );
