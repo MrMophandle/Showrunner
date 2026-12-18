@@ -125,6 +125,11 @@ export function CastingCharacter() {
       navigate("..", { relative: "path" });
     }
   }, [castingVoice, needs.data, slug, navigate]);
+  // A reload during the cast skips the removal above; the filed screen is the backstop, so a
+  // reopened seat months later cannot prefill a stale direction. A failed cast keeps the draft.
+  useEffect(() => {
+    if (alreadyCast) { try { localStorage.removeItem(draftKey); } catch { /* nothing to lose */ } }
+  }, [alreadyCast, draftKey]);
 
   async function search(): Promise<void> {
     setSearching(true);

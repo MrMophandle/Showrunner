@@ -286,6 +286,14 @@ describe("one character's casting screen", () => {
     expect(await screen.findByRole("button", { name: "Cast as Fenn" })).toBeEnabled();
   });
 
+  it("a filed character's leftover direction draft is cleared", async () => {
+    localStorage.setItem("casting-direction:harbor:fenn", "stale direction from before the cast");
+    stubFetch({ needs: [], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("this character has a filed voice.");
+    await waitFor(() => { expect(localStorage.getItem("casting-direction:harbor:fenn")).toBeNull(); });
+  });
+
   it("a character who already has a voice gets a cleared screen with no spending buttons", async () => {
     stubFetch({ needs: [], posts: [], takes: { fenn: panel() } });
     mountAt("/shows/harbor/casting/fenn");
