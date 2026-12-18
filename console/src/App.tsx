@@ -8,6 +8,7 @@ import { showLabel } from "./projections.js";
 import { useDocTitle } from "./useDocTitle.js";
 import { Bible } from "./pages/Bible.js";
 import { Casting } from "./pages/Casting.js";
+import { CastingCharacter } from "./pages/CastingCharacter.js";
 import { Board } from "./pages/Board.js";
 import { Run } from "./pages/Run.js";
 import { Gate } from "./pages/Gate.js";
@@ -60,6 +61,7 @@ export function App() {
         <Route path="bible" element={<Bible />} />
         <Route path="bible/:key" element={<Bible />} />
         <Route path="casting" element={<Casting />} />
+        <Route path="casting/:slug" element={<CastingCharacter />} />
         <Route path="episodes/:id/runs/:run" element={<Run />} />
         <Route path="episodes/:id/runs/:run/gate" element={<Gate />} />
         {/* The editor for one markdown artifact of the run's open gate. The `*` is the file's

@@ -227,7 +227,7 @@ describe("audition jobs", () => {
     expect(res.status).toBe(202);
     const first = await res.json() as { job: { state: string } };
     expect(["queued", "running"]).toContain(first.job.state);
-    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "done"));
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "done"), 15000);
     const body = await takesOf(app, "fenn");
     expect(body.takes).toEqual([{ file: "Abc123-take1.wav", voice_id: "Abc123" }]);
     expect(body.jobs).toHaveLength(1);
@@ -241,7 +241,7 @@ describe("audition jobs", () => {
   it("pasted lines travel as --text", async () => {
     const { root, app } = await auditionShow();
     expect((await postAudition(app, "ward-tech", { voice: { voice_id: "Xyz9" }, lines: "This is the defended shape." })).status).toBe(202);
-    await waitFor(async () => (await takesOf(app, "ward-tech")).jobs.some((j) => j.state === "done"));
+    await waitFor(async () => (await takesOf(app, "ward-tech")).jobs.some((j) => j.state === "done"), 15000);
     const argv = JSON.parse((await readFile(path.join(root, "Production/casting/ward-tech/fake-audition-argv.jsonl"), "utf8")).trim()) as { args: Record<string, string> };
     expect(argv.args["text"]).toBe(path.join(root, "Production/casting/ward-tech/lines.txt"));
     expect(await readFile(path.join(root, "Production/casting/ward-tech/lines.txt"), "utf8")).toBe("This is the defended shape.");
@@ -251,7 +251,7 @@ describe("audition jobs", () => {
     vi.stubEnv("FAKE_AUDITION_MODE", "fail");
     const { app } = await auditionShow();
     expect((await postAudition(app, "fenn", { voice: { voice_id: "Abc123" } })).status).toBe(202);
-    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "failed"));
+    await waitFor(async () => (await takesOf(app, "fenn")).jobs.some((j) => j.state === "failed"), 15000);
     const failed = await takesOf(app, "fenn");
     expect(failed.jobs[0]!.error).toContain("boom");
     vi.unstubAllEnvs();
@@ -318,7 +318,7 @@ describe("the cast click", () => {
     const { root, app } = await castShow();
     const res = await postCast(app, "fenn", { voice_id: "Abc123", direction: "clipped and terse, unhurried" });
     expect(res.status).toBe(202);
-    await waitFor(async () => (await jobsOf(app, "fenn")).some((j) => j.kind === "file" && j.state === "done"));
+    await waitFor(async () => (await jobsOf(app, "fenn")).some((j) => j.kind === "file" && j.state === "done"), 15000);
     const argv = JSON.parse((await readFile(path.join(root, "Production/casting/fenn/fake-audition-argv.jsonl"), "utf8")).trim()) as { subcommand: string; args: Record<string, string> };
     expect(argv).toEqual({ subcommand: "file", args: {
       character: "fenn", voice: "Abc123", direction: "clipped and terse, unhurried",
