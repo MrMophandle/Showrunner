@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
 import { Casting } from "../../src/pages/Casting.js";
@@ -11,7 +11,7 @@ import { CastingCharacter } from "../../src/pages/CastingCharacter.js";
  *  rows walk audition → rendering → takes → cast. The pages fetch, so `fetch` is a stub routed on
  *  the request path over a mutable `served` record — a POST handler can advance the served state,
  *  which is exactly what the real server does between two polls. */
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 interface Job { kind: string; state: string; voice_id: string; error?: string }
 interface Served {
@@ -23,6 +23,8 @@ interface Served {
   }>;
   posts: { path: string; body: unknown }[];
   onPost?: (path: string, body: unknown) => void;
+  search?: unknown[];
+  postError?: { status: number; error: string };
 }
 
 const json = (body: unknown, status = 200) =>
@@ -34,9 +36,11 @@ function stubFetch(served: Served): void {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as unknown;
       served.posts.push({ path: url, body });
+      if (served.postError !== undefined) return json({ error: served.postError.error }, served.postError.status);
       served.onPost?.(url, body);
       return json({ job: { kind: "render", state: "queued" } }, 202);
     }
+    if (url.includes("/casting/search?")) return json({ voices: served.search ?? [] });
     const takes = /\/casting\/([^/]+)\/takes$/.exec(url);
     if (takes !== null) return json(served.takes[takes[1]!] ?? { takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] } });
     if (/\/casting$/.test(url)) return json({ needs: served.needs });
@@ -200,6 +204,94 @@ describe("one character's casting screen", () => {
     await screen.findByText(/seat refused/);
     const button = screen.getByRole("button", { name: "Cast as Fenn" });
     expect(button).toBeEnabled();
+  });
+
+  it("pasted lines come back after a reload and travel with the next audition", async () => {
+    const served: Served = {
+      needs: [WARD], posts: [],
+      takes: { "ward-tech": panel({ lines: { source: "pasted", lines: ["Scan the band, please.", "Hold still a moment."] } }) },
+    };
+    stubFetch(served);
+    mountAt("/shows/harbor/casting/ward-tech");
+    const box = await screen.findByLabelText("audition lines");
+    await waitFor(() => { expect(box).toHaveValue("Scan the band, please.\nHold still a moment."); });
+    screen.getByText("auditions already rendered read the lines pasted at the time; changing the lines changes only new auditions.");
+    const button = screen.getByRole("button", { name: "audition this voice" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await waitFor(() => { expect(served.posts).toHaveLength(1); });
+    expect(served.posts[0]!.body).toEqual({ voice: ALICE, lines: "Scan the band, please.\nHold still a moment." });
+  });
+
+  it("the dimmed cast button names its gate", async () => {
+    stubFetch({
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [{ file: "Abc123-take1.wav", voice_id: "Abc123" }] }) },
+    });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("write the delivery direction above first");
+    fireEvent.change(screen.getByLabelText("delivery direction"), { target: { value: "dry" } });
+    expect(screen.queryByText("write the delivery direction above first")).toBeNull();
+  });
+
+  it("the cast hint states the deletion", async () => {
+    stubFetch({
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [{ file: "Abc123-take1.wav", voice_id: "Abc123" }] }) },
+    });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("casting locks this voice in and deletes the other auditioned voices.");
+  });
+
+  it("a refused audition shows its error on its row", async () => {
+    const served: Served = {
+      needs: [FENN], posts: [],
+      takes: { fenn: panel() },
+      postError: { status: 409, error: "casting is underway for this character; nothing else renders until it finishes" },
+    };
+    stubFetch(served);
+    mountAt("/shows/harbor/casting/fenn");
+    fireEvent.click(await screen.findByRole("button", { name: "audition this voice" }));
+    const row = screen.getByText("Alice").closest("li")!;
+    await waitFor(() => { within(row).getByText(/casting is underway for this character/); });
+  });
+
+  it("rows group under auditioned voices and search results", async () => {
+    const bob = { voice_id: "Bob456", public_owner_id: "o2", name: "Bob", description: null, labels: null, preview_url: null };
+    const served: Served = { needs: [FENN], posts: [], takes: { fenn: panel() }, search: [bob] };
+    stubFetch(served);
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("Alice");
+    expect(screen.queryByText("search results")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "search" }));
+    await screen.findByText("Bob");
+    screen.getByText("the library returned one voice; it is listed below.");
+    const auditioned = screen.getByRole("heading", { name: "auditioned voices" });
+    const results = screen.getByRole("heading", { name: "search results" });
+    // Document order: auditioned heading, then Alice; results heading, then Bob.
+    expect(auditioned.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(results.compareDocumentPosition(screen.getByText("Bob")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(auditioned.compareDocumentPosition(screen.getByText("Alice")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Alice").compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("a saved direction draft survives reload", async () => {
+    localStorage.setItem("casting-direction:harbor:fenn", "dry and clipped");
+    stubFetch({
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({ takes: [{ file: "Abc123-take1.wav", voice_id: "Abc123" }] }) },
+    });
+    mountAt("/shows/harbor/casting/fenn");
+    expect(await screen.findByLabelText("delivery direction")).toHaveValue("dry and clipped");
+    expect(await screen.findByRole("button", { name: "Cast as Fenn" })).toBeEnabled();
+  });
+
+  it("a filed character's leftover direction draft is cleared", async () => {
+    localStorage.setItem("casting-direction:harbor:fenn", "stale direction from before the cast");
+    stubFetch({ needs: [], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("this character has a filed voice.");
+    await waitFor(() => { expect(localStorage.getItem("casting-direction:harbor:fenn")).toBeNull(); });
   });
 
   it("a character who already has a voice gets a cleared screen with no spending buttons", async () => {

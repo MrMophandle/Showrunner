@@ -228,17 +228,24 @@ export async function readJobs(ctx: ShowContext, slug: string): Promise<Audition
 }
 
 /** The lines an audition of this character will render, for the page to show: the TypeScript port
- *  of `extract_lines` over the need's episode script, or `source: "none"` when the character is
- *  not awaiting a voice, the script is missing, or the prose never names them. */
-export async function auditionLines(ctx: ShowContext, slug: string): Promise<{ source: "script" | "none"; lines: string[] }> {
+ *  of `extract_lines` over the need's episode script; when the prose never names them but an
+ *  earlier audition pasted lines (`lines.txt`), those come back as `source: "pasted"` so a reload
+ *  does not forget them; otherwise `source: "none"`. */
+export async function auditionLines(ctx: ShowContext, slug: string): Promise<{ source: "script" | "pasted" | "none"; lines: string[] }> {
   const need = (await castingNeeds(ctx)).find((n) => n.slug === slug);
   if (need === undefined) return { source: "none", lines: [] };
-  let script: string;
+  let script = "";
   try {
     script = await readFile(path.join(ctx.showRoot, ctx.episodesDir, need.episodeId, "script.md"), "utf8");
-  } catch { return { source: "none", lines: [] }; }
+  } catch { /* a missing script reads the same as one that never names the character */ }
   const lines = extractAuditionLines(script, need.name, 3);
-  return lines.length > 0 ? { source: "script", lines } : { source: "none", lines: [] };
+  if (lines.length > 0) return { source: "script", lines };
+  try {
+    const pasted = (await readFile(path.join(castingDir(ctx, slug), "lines.txt"), "utf8"))
+      .split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    if (pasted.length > 0) return { source: "pasted", lines: pasted };
+  } catch { /* no pasted lines either */ }
+  return { source: "none", lines: [] };
 }
 
 /** One queue per (show, character): `audition.py` read-modify-writes `audition-log.json`, so two
