@@ -53,8 +53,9 @@ async function isDir(p: string): Promise<boolean> {
 /** The events logged for one step since that step's most recent `step_started`, in log order.
  *  A step that was reset and ran again, or a loop resumed after a crash, has two attempts in one
  *  log; only the latest one describes what is happening, so a rate or an iteration flag computed
- *  over both would describe a run that no longer exists. */
-function sinceLastStart(events: Event[], stepId: string): Event[] {
+ *  over both would describe a run that no longer exists. Exported for the gate view, whose
+ *  warnings have the same latest-window-only rule (`server/gates.ts`). */
+export function sinceLastStart(events: Event[], stepId: string): Event[] {
   let from = -1;
   for (let i = 0; i < events.length; i++) {
     const e = events[i];

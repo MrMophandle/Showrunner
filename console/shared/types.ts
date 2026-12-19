@@ -547,6 +547,12 @@ export interface GateView {
   artifacts: GateArtifact[];
   verdicts: Record<string, unknown>;
   rejections: string[];
+  /** What the gate's own checker flagged for a human glance: the `WARN `-prefixed stdout/stderr
+   *  lines (prefix stripped) that the gate's warning step logged in its most recent window —
+   *  `validate-manifest`'s for `casting-gate`, per the table in `server/gates.ts`. Latest window
+   *  only, so a rejected-and-rebuilt manifest's old warnings never leak into the new attempt.
+   *  Empty for a gate with no warning step, and for a run whose checker flagged nothing. */
+  warnings: string[];
   maxAttempts?: number;
   /** How many rounds the review panel took to come back green, and what those rounds cost — the
    *  same `{ n, costUsd }` the run's view carries (`RunView.round`), read off the same log by the

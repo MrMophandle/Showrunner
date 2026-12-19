@@ -29,6 +29,16 @@ import { Verdicts } from "../components/Verdicts.js";
  *  so the artifact is what the page opens on; the message is one click away, and its summary line
  *  carries its first sentence so the collapsed state still says what the gate is about.
  *
+ *  **`casting-gate` is the ruling's inversion, applied by the ruling's own logic** (Ryan,
+ *  2026-12-18, at the s02e04 casting gate: "I see nothing to review"). There the one artifact is
+ *  the manifest JSON — reference, collapsed by the 2026-10-30 ruling — and the message is the
+ *  production editor's casting report: the cast table, the guest debuts, the heteronym decisions,
+ *  which is exactly what the gate asks the showrunner to confirm. So at `casting-gate` the message
+ *  renders in full inside "what the gate is about", above the manifest's pane, and the bottom
+ *  expander is not drawn at all: it would be a second copy of what is already on the page. The
+ *  manifest check's `WARN` lines, which the message names only by count, come up with the view as
+ *  `warnings` and get their own section above the verdict board.
+ *
  *  The three banners stay above all of it, because every one of them is about *which attempt* is
  *  being answered, which is the one thing on this page that must not be scrolled past.
  *
@@ -299,6 +309,9 @@ export function Gate() {
   // What the collapsed message says about itself: its first line, which every gate template makes
   // the sentence naming what is ready and where ("Script drafted: Episodes/s02e01/script.md").
   const messageSummary = gateSummaryLine(view.message);
+  // The casting gate's message is the review material (see the file header), so it renders inside
+  // "what the gate is about" and the bottom expander is not drawn.
+  const messageUpTop = view.stepId === "casting-gate";
 
   return (
     <div className="gate">
@@ -342,6 +355,7 @@ export function Gate() {
             2026-11-06, at s02e01's canon gate). Omitted when empty, which is only a gate the
             pipeline no longer declares. */}
         {view.purpose !== "" && <p className="gate-purpose">{view.purpose}</p>}
+        {messageUpTop && <Markdown text={view.message} className="pane" />}
         {view.artifacts.length === 0 && (
           <p className="quiet">
             this gate names no artifacts — the table in <span className="mono">server/gates.ts</span> is keyed on the
@@ -405,6 +419,20 @@ export function Gate() {
           );
         })}
       </section>
+
+      {/* The checker's own flags, one line each, exactly as it printed them minus the WARN
+          prefix: at the casting gate these are `validate-manifest`'s "worth a glance" lines —
+          52 at s02e04 — which until 2026-12-18 lived only in the run log. Mono and scrollable
+          for the same reason the message's container is; absent entirely when the checker
+          flagged nothing, so every other gate reads as it always did. */}
+      {view.warnings.length > 0 && (
+        <section className="gate-warnings">
+          <h2>what the manifest check flagged</h2>
+          <div className="gate-message-scroll">
+            <pre className="pane mono">{view.warnings.join("\n")}</pre>
+          </div>
+        </section>
+      )}
 
       <section className="gate-verdicts">
         <h2>what the reviewers found</h2>
@@ -525,12 +553,17 @@ export function Gate() {
       {/* Open at `canon-gate` as well, because there the message *is* the content — the librarian's
           account of the canon edits it proposes — and the patch beside it is the support; the
           collapse stays for the gates whose artifact is something to listen to or look at. */}
-      <details className="gate-message" open={view.artifacts.length === 0 || view.stepId === "canon-gate"}>
-        <summary>the gate's message{messageSummary === "" ? "" : ` — ${messageSummary}`}</summary>
-        <div className="gate-message-scroll">
-          <Markdown text={view.message} className="pane pane-tall" />
-        </div>
-      </details>
+      {/* Not drawn at all when the message is already up in the artifacts section
+          (`messageUpTop`): a casting gate with the report in two places would make the reader
+          wonder which one is the real ask. */}
+      {!messageUpTop && (
+        <details className="gate-message" open={view.artifacts.length === 0 || view.stepId === "canon-gate"}>
+          <summary>the gate's message{messageSummary === "" ? "" : ` — ${messageSummary}`}</summary>
+          <div className="gate-message-scroll">
+            <Markdown text={view.message} className="pane pane-tall" />
+          </div>
+        </details>
+      )}
     </div>
   );
 }

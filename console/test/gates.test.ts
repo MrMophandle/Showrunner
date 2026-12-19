@@ -259,4 +259,34 @@ describe("the gate view", () => {
     expect((await gateView(ctx, store, "s02e01", "r1"))!.handEdits).toEqual([{ path: "Episodes/s02e01/script.md", recordedBy: "revise" }]);
     store.close();
   });
+
+  it("carries the manifest check's WARN lines at casting-gate, latest window only, prefix stripped", async () => {
+    const { ctx, store } = await parkedAt("casting-gate", [
+      { stepId: "validate-manifest", kind: "step_started", payload: {} },
+      { stepId: "validate-manifest", kind: "script_line", payload: { stream: "stdout", line: "WARN  seg 3: stale warning from the first build" } },
+      { stepId: "validate-manifest", kind: "step_completed", payload: { result: "MANIFEST_OK" } },
+      { stepId: "validate-manifest", kind: "step_started", payload: {} },
+      { stepId: "validate-manifest", kind: "script_line", payload: { stream: "stdout", line: "WARN  seg 18: authored pause 0.05s is outside the show's 0.2-3.5s range" } },
+      { stepId: "validate-manifest", kind: "script_line", payload: { stream: "stderr", line: "WARN  seg 24: a stderr warning counts too" } },
+      { stepId: "validate-manifest", kind: "script_line", payload: { stream: "stdout", line: "MANIFEST_OK elevenlabs: 402 segments, 9 cast  (2 warnings to eyeball)" } },
+      { stepId: "validate-manifest", kind: "step_completed", payload: { result: "MANIFEST_OK" } },
+    ]);
+    const v = (await gateView(ctx, store, "s02e01", "r1"))!;
+    expect(v.warnings).toEqual([
+      "seg 18: authored pause 0.05s is outside the show's 0.2-3.5s range",
+      "seg 24: a stderr warning counts too",
+    ]);
+    store.close();
+  });
+
+  it("carries no warnings at a gate with no warning step, and none when the step logged none", async () => {
+    const outline = await parkedAt("outline-gate", [
+      { stepId: "validate-manifest", kind: "script_line", payload: { stream: "stdout", line: "WARN  not this gate's business" } },
+    ]);
+    expect((await gateView(outline.ctx, outline.store, "s02e01", "r1"))!.warnings).toEqual([]);
+    outline.store.close();
+    const casting = await parkedAt("casting-gate");
+    expect((await gateView(casting.ctx, casting.store, "s02e01", "r1"))!.warnings).toEqual([]);
+    casting.store.close();
+  });
 });
