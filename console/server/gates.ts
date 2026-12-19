@@ -2,10 +2,10 @@ import path from "node:path";
 import { stat } from "node:fs/promises";
 import {
   deriveRunState, describePipeline, episodePipeline, handEdits, mixFilename,
-  parseEpisodeId, planGoBack,
+  parseEpisodeId, planGoBack, type Event,
 } from "@showrunner/engine";
 import type { GateArtifact, GateView } from "../shared/types.js";
-import { roundOf, type RunStore } from "./runs.js";
+import { roundOf, sinceLastStart, type RunStore } from "./runs.js";
 import type { ShowContext } from "./show.js";
 
 /** The gate view: what the showrunner is being asked, and the file the question is about.
@@ -124,6 +124,28 @@ export async function gateArtifacts(ctx: ShowContext, episodeId: string, gateId:
   }
 }
 
+/** The step whose `WARN ` lines belong on a gate, by the gate's step id. The casting gate's
+ *  evidence is the manifest check's warnings — 52 at s02e04, and the only place they lived was
+ *  the run log (Ryan, 2026-12-18: "I see nothing to review"). One row today; the final gate's
+ *  publish-kit check would be a second row, not new code. */
+const WARN_STEPS: Record<string, string> = { "casting-gate": "validate-manifest" };
+
+/** The `WARN `-prefixed lines the gate's warning step logged since its most recent start, with
+ *  the prefix stripped — the latest window only, because a rejected gate's rebuilt artifact gets
+ *  a fresh check and the old check's warnings describe a manifest that no longer exists. Either
+ *  stream counts: the prefix, not the channel, is what marks a line as a warning. */
+function stepWarnings(events: Event[], gateId: string): string[] {
+  const stepId = WARN_STEPS[gateId];
+  if (stepId === undefined) return [];
+  const lines: string[] = [];
+  for (const e of sinceLastStart(events, stepId)) {
+    if (e.kind !== "script_line") continue;
+    const line = e.payload["line"];
+    if (typeof line === "string" && line.startsWith("WARN ")) lines.push(line.slice("WARN ".length).trim());
+  }
+  return lines;
+}
+
 /** The open gate of one run as the Gate page draws it, or undefined when no gate is open — which
  *  is every run that is working, finished or crashed, and is a 404 on the route.
  *
@@ -195,6 +217,7 @@ export async function gateView(ctx: ShowContext, store: RunStore, episodeId: str
     artifacts,
     verdicts,
     rejections,
+    warnings: stepWarnings(events, gate.stepId),
     returnable,
     handEdits: handEdited,
     ...(maxAttempts !== undefined ? { maxAttempts } : {}),
