@@ -372,6 +372,40 @@ describe("the Gate page's order", () => {
     expect(image.container.querySelector<HTMLDetailsElement>("details.gate-message")?.open).toBe(false);
   });
 
+  it("puts the casting gate's message on the page, inside what the gate is about, with no bottom expander", async () => {
+    // The 2026-10-15 ruling put the message last because at a script gate the message is log-like
+    // and the artifact is the thing to read. At the casting gate the relationship inverts: the
+    // manifest JSON is reference and opens collapsed, and the message — the production editor's
+    // casting report — is the review material (Ryan, 2026-12-18, at the s02e04 casting gate: "I
+    // see nothing to review"). So there the message joins the artifacts section in full, above
+    // the manifest's pane, and the bottom expander would be a second copy of what is already on
+    // the page.
+    const { container } = mount(castingView({
+      message: "Casting ready: Production/s02e01/tts-script.json\n\nEvery speaker has the voice you filed.",
+    }));
+    const body = await screen.findByText("Every speaker has the voice you filed.");
+    expect(body.closest(".gate-artifacts")).not.toBeNull();
+    expect(body.closest("details")).toBeNull();
+    expect(screen.queryByText(/the gate's message/)).toBeNull();
+    expect(positionOf(container, "Every speaker has the voice you filed.")).toBeLessThan(positionOf(container, "lines, collapsed"));
+  });
+
+  it("lists what the manifest check flagged, between the artifacts and the reviewers", async () => {
+    const { container } = mount(castingView({
+      warnings: ["seg 18: authored pause 0.05s is outside the show's 0.2-3.5s range"],
+    }));
+    await screen.findByRole("heading", { name: "what the manifest check flagged" });
+    expect(screen.getByText("seg 18: authored pause 0.05s is outside the show's 0.2-3.5s range")).toBeInTheDocument();
+    expect(positionOf(container, "what the gate is about")).toBeLessThan(positionOf(container, "what the manifest check flagged"));
+    expect(positionOf(container, "what the manifest check flagged")).toBeLessThan(positionOf(container, "what the reviewers found"));
+  });
+
+  it("renders no flagged section when the manifest check flagged nothing", async () => {
+    mount(castingView());
+    await screen.findByText(/tts-script\.json — \d+ lines, collapsed/);
+    expect(screen.queryByRole("heading", { name: "what the manifest check flagged" })).toBeNull();
+  });
+
   it("keeps the order on a read-only show and offers no answer", async () => {
     const { container } = mount(gateView(), { canAct: false, readOnly: true });
     await waitFor(() => { expect(screen.getByText(SCRIPT_LINE)).toBeInTheDocument(); });
