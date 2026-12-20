@@ -67,6 +67,19 @@ export async function castingNeeds(ctx: ShowContext): Promise<CastingNeed[]> {
   return needs;
 }
 
+/** Whether `slug` names a seat whose voice is filed and `voiceReady`. Only the server can read the
+ *  cast index, so the takes route answers this for the page rather than the page inferring it from
+ *  a slug's absence in the needs list. Starts from a slug, so it reaches an entry the way `castKey`
+ *  reaches one from a name: the exact key, the `the-` prefixed key, then any entry whose name
+ *  slugs to `slug`. No index, or no entry reached, is `false`. */
+export async function slugFiled(ctx: ShowContext, slug: string): Promise<boolean> {
+  const index = await loadCastIndex(ctx.showRoot, ctx.show);
+  if (index === undefined) return false;
+  const entry = index.cast[slug] ?? index.cast["the-" + slug]
+    ?? Object.values(index.cast).find((e) => slugName(e.name) === slug);
+  return entry !== undefined && voiceReady(entry);
+}
+
 /** A port of `scripts/audition.py:extract_lines`, kept semantically identical so the lines this
  *  page shows are the lines `audition.py render` will synthesise: quoted spans (straight or curly)
  *  from the paragraphs where `displayName` appears as a whole word outside the quotes; the `n`

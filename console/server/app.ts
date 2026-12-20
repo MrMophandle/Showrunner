@@ -18,7 +18,7 @@ import {
   answerBibleGate, bibleFile, bibleFilePath, bibleRows, collectingIO, finishBible, saveAnswers,
   startBibleRun, unapprovedBibleFiles, type BibleDeps,
 } from "./bible.js";
-import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, startAudition, startCast, writeShortlist } from "./casting.js";
+import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, slugFiled, startAudition, startCast, writeShortlist } from "./casting.js";
 import { slateRows } from "./slate.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
@@ -1061,6 +1061,7 @@ export function createApp(
       ...(await listTakes(ctx, slug)),
       jobs: await readJobs(ctx, slug),
       lines: await auditionLines(ctx, slug),
+      filed: await slugFiled(ctx, slug),
     });
   }));
 
