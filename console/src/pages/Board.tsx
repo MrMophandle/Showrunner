@@ -94,11 +94,16 @@ function statusChip(row: EpisodeRow, now: number): { text: string; className: st
  *  only the flags, so a row that says NEEDS_REFS names the three references that are not on disk
  *  instead of sending its reader looking for them. An archived episode's `needs` are empty by
  *  construction (`idleEpisodeRow`, `server/episodes.ts`), so an archived row prints no reasons. */
-function needsLines(row: EpisodeRow, episodesDir: string): string[] {
-  const lines: string[] = [];
-  if (row.needs.ideaMissing) lines.push(`premise missing — write ${episodesDir}/${row.id}/premise.md`);
-  if (row.needs.refsMissing.length > 0) lines.push(`references missing: ${row.needs.refsMissing.join("; ")}`);
-  if (row.needs.imagesMissing.length > 0) lines.push(`your images missing: ${row.needs.imagesMissing.join("; ")}`);
+function needsLines(row: EpisodeRow, episodesDir: string): { line: string; castingLink: boolean }[] {
+  const lines: { line: string; castingLink: boolean }[] = [];
+  if (row.needs.ideaMissing) lines.push({ line: `premise missing — write ${episodesDir}/${row.id}/premise.md`, castingLink: false });
+  if (row.needs.refsMissing.length > 0) {
+    lines.push({
+      line: `references missing: ${row.needs.refsMissing.map((m) => m.line).join("; ")}`,
+      castingLink: row.needs.refsMissing.some((m) => m.kind === "voice"),
+    });
+  }
+  if (row.needs.imagesMissing.length > 0) lines.push({ line: `your images missing: ${row.needs.imagesMissing.join("; ")}`, castingLink: false });
   return lines;
 }
 
@@ -225,7 +230,12 @@ export function Board() {
                 {row.status !== "none" && <SituationLine situation={situation} status={row.status} />}
                 {reasons.length > 0 && (
                   <ul className="row-needs">
-                    {reasons.map((line, i) => <li key={i}>{line}</li>)}
+                    {reasons.map((reason, i) => (
+                      <li key={i}>
+                        {reason.line}
+                        {reason.castingLink && <> — <Link to={showHref(showKey, "/casting")}>open casting</Link></>}
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>

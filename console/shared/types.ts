@@ -146,8 +146,11 @@ export interface EpisodeRow {
    *  than round in a circle. */
   round?: { n: number; costUsd: number };
   /** Why the episode is blocked, in the operator's words: whether the premise is missing, and
-   *  the exact references and showrunner-made shots that are not on disk. */
-  needs: { ideaMissing: boolean; refsMissing: string[]; imagesMissing: string[] };
+   *  the exact references and showrunner-made shots that are not on disk. Each `refsMissing`
+   *  entry mirrors the engine's `MissingRef` (`engine/src/needs.ts`): `kind` is "voice" when the
+   *  cast has no usable voice for the character (the Casting screen fixes that) and "file" when
+   *  a reference file is absent from disk (it does not), and `line` is the operator-facing text. */
+  needs: { ideaMissing: boolean; refsMissing: { kind: "voice" | "file"; line: string }[]; imagesMissing: string[] };
   /** The one line of the episode's `archive.json` marker, shown beside the "archived" chip —
    *  where the finished episode is and what made it. Set only for `status: "archived"`. */
   archiveNote?: string;
@@ -167,7 +170,7 @@ export interface EpisodeRow {
    *  absent when the row is not waiting on a limit. */
   waitingUntil?: string;
   /** The timestamp of the last event in the latest run's log — the "time since anything moved"
-   *  the Board sorts and colours by. */
+   *  the Board colours by (rows stay in id order). */
   lastEventAt?: string;
   worker?: WorkerInfo;
   /** Set when the store could not read this row's own data to the end, in either of the two ways

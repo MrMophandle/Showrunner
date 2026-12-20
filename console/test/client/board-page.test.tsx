@@ -92,6 +92,37 @@ describe("the Board's situation line", () => {
   });
 });
 
+/** The references line on a NEEDS_REFS row: it links to Casting only when an entry is voice-kind,
+ *  because a missing voice is fixed on the Casting screen and a missing WAV file is not. */
+describe("the Board's references line", () => {
+  it("links the references line to casting when a voice-kind entry exists", () => {
+    mount([row({
+      stage: "NEEDS_REFS",
+      needs: {
+        ideaMissing: false, imagesMissing: [],
+        refsMissing: [{ kind: "voice", line: "Vale: no voice in Canon/cast.json (key vale)" }],
+      },
+    })]);
+
+    expect(screen.getByText(/references missing: Vale: no voice in Canon\/cast\.json \(key vale\)/)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "open casting" });
+    expect(link.getAttribute("href")).toMatch(/\/casting$/);
+  });
+
+  it("does not link the references line when every entry is file-kind", () => {
+    mount([row({
+      stage: "NEEDS_REFS",
+      needs: {
+        ideaMissing: false, imagesMissing: [],
+        refsMissing: [{ kind: "file", line: "Vale: voice WAV missing at Production/voice-refs/vale.wav (Canon/cast.json key vale)" }],
+      },
+    })]);
+
+    expect(screen.getByText(/references missing: Vale: voice WAV missing at Production\/voice-refs\/vale\.wav/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "open casting" })).toBeNull();
+  });
+});
+
 /** The slate strip (spec 2026-12-15): the season plan's unproduced rows, under the episode rows.
  *  This is the Board's first and only fetch on mount, so these tests stub `fetch` the way
  *  `gate-page.test.tsx` does. The earlier tests in this file mount with NO fetch stub, and their
