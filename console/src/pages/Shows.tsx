@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
-import { bibleHref, showHref, useSSE, useShows } from "../api.js";
-import { showsPageIsEmpty } from "../projections.js";
+import type { EpisodeRow } from "../../shared/types.js";
+import { bibleHref, showHref, showPath, useApi, useCoalesced, useNow, useSSE, useShows } from "../api.js";
+import { attentionRow, runSituation, showsPageIsEmpty } from "../projections.js";
+import { SituationLine } from "../components/SituationLine.js";
 
 /** The Shows page: every show this console holds, and the way to start another.
  *
@@ -76,6 +78,10 @@ export function Shows() {
                 <span className="mono row-id">{show.key}</span> {show.showName}
               </Link>
               <div className="quiet mono">{show.episodesDir} · {show.productionDir} · engine {show.engineVersion}</div>
+              {/* No line for a read-only show: every form on a page is a claim about something the
+                  reader can do there, and nothing in a read-only show can be answered or resumed
+                  from this console (the ruling `titleFor` carries). No line also means no fetch. */}
+              {!show.readOnly && <ShowSituation showKey={show.key} />}
             </div>
             <div>
               {show.readOnly
@@ -125,6 +131,45 @@ export function Shows() {
           once, at startup.
         </p>
       )}
+    </div>
+  );
+}
+
+/** One writable show's situation on the front door: the episode that most wants the operator, and
+ *  the Board's own sentence about it. Without it the Shows page answered only "where am I", and the
+ *  operator opened every board to learn which one was waiting on them.
+ *
+ *  **The episode is `attentionRow`'s pick and the sentence is `runSituation`'s**, drawn by the same
+ *  `SituationLine` the Board's rows use — one vocabulary, said once (ruling 2026-10-15). The tab
+ *  title ranks a show's episodes through the same picker, so the front door and the tab cannot
+ *  name different episodes for the same show.
+ *
+ *  It is a component of its own because it holds hooks — a fetch and an SSE subscription per show —
+ *  and hooks cannot sit in the parent's loop. The SSE filter is `ShowShell`'s (`App.tsx`) without
+ *  its latest-run test: a notice is this show's when its `show` is this key, and an `episodes` or
+ *  `run` notice for it is a coalesced refetch. The test `ShowShell` adds would need the rows'
+ *  run ids, and a front door reading a handful of shows does not need to save those refetches.
+ *
+ *  A failed read says so rather than drawing nothing, because a row with no line reads the same as
+ *  a show nobody needs to look at. */
+function ShowSituation({ showKey }: { showKey: string }) {
+  const episodes = useApi<EpisodeRow[]>(showPath(showKey, "/episodes"));
+  const now = useNow();
+  const refetch = useCoalesced(() => { episodes.refetch(); }, 250);
+  useSSE((message) => {
+    if (message.type !== "episodes" && message.type !== "run") return;
+    if (message.show !== showKey) return;
+    refetch();
+  });
+
+  if (episodes.error !== null) return <p className="quiet">could not read the episodes: {episodes.error}</p>;
+  if (episodes.data === null) return null;
+  const row = attentionRow(episodes.data);
+  if (row === undefined) return <p className="quiet">nothing needs you.</p>;
+  return (
+    <div>
+      <span className="mono">{row.id}</span>
+      <SituationLine situation={runSituation(row, now)} status={row.status} />
     </div>
   );
 }
