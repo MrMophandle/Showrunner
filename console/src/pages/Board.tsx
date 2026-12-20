@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { EpisodeRow, SlateRow } from "../../shared/types.js";
 import { getJson, post, showHref, showPath, useConsole, useNow, useShowKey } from "../api.js";
-import { elapsed, firstLine, quietRow, readOnlyLine, runSituation, showLabel, showReadFailure, stageLabel } from "../projections.js";
+import { clip, elapsed, firstLine, quietRow, readOnlyLine, runSituation, showLabel, showReadFailure, stageLabel } from "../projections.js";
 import { NewEpisode } from "../components/NewEpisode.js";
 import { SituationLine } from "../components/SituationLine.js";
 
@@ -70,7 +70,7 @@ function statusChip(row: EpisodeRow, now: number): { text: string; className: st
     case "failed":
       return {
         className: "chip chip-failed",
-        text: row.failed === undefined ? "failed" : `failed · ${row.failed.stepId} — ${firstLine(row.failed.error)}`,
+        text: row.failed === undefined ? "failed" : `failed · ${row.failed.stepId} — ${clip(firstLine(row.failed.error), 120)}`,
       };
     case "crashed": {
       const groups = row.worker?.groups.length ?? 0;

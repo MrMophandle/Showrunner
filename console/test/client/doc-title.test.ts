@@ -157,4 +157,8 @@ describe("titleFor, the document title's pure part", () => {
     expect(titleFor(SHOW, [row({ status: "completed" }), row({ id: "s02e09", status: "none" })])).toBe("Harbor Light · HarborLight console");
     expect(titleFor(SHOW, null)).toBe("Harbor Light · HarborLight console");
   });
+
+  it("is idle for a show whose only row is archived", () => {
+    expect(titleFor(SHOW, [row({ status: "archived", stage: "COMPLETE" })])).toBe("Harbor Light · HarborLight console");
+  });
 });

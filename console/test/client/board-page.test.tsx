@@ -123,6 +123,23 @@ describe("the Board's references line", () => {
   });
 });
 
+/** The failed chip: a step error written as one long line is clipped to 120 characters, so one
+ *  run's error cannot widen the Board. */
+describe("the Board's failed chip", () => {
+  it("clips a long error's first line to 120 characters, ending with an ellipsis", () => {
+    const error = `${"e".repeat(200)}\nsecond line`;
+    const { container } = mount([row({ status: "failed", stage: "DRAFT_AUDIO", failed: { stepId: "audio", error } })]);
+
+    const chip = container.querySelector(".chip-failed");
+    expect(chip).not.toBeNull();
+    const text = chip?.textContent ?? "";
+    const prefix = "failed · audio — ";
+    expect(text.startsWith(prefix)).toBe(true);
+    expect(text.endsWith("…")).toBe(true);
+    expect(text.slice(prefix.length)).toHaveLength(120);
+  });
+});
+
 /** The slate strip (spec 2026-12-15): the season plan's unproduced rows, under the episode rows.
  *  This is the Board's first and only fetch on mount, so these tests stub `fetch` the way
  *  `gate-page.test.tsx` does. The earlier tests in this file mount with NO fetch stub, and their

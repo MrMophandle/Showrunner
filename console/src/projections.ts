@@ -113,6 +113,15 @@ export function firstLine(text: string | undefined): string {
   return line === undefined ? "" : line.trim();
 }
 
+/** A string cut to at most `limit` characters, the ellipsis counted in: unchanged when it already
+ *  fits, otherwise its first `limit - 1` characters and `…`. The Board's failed chip draws a
+ *  step's error through `firstLine` and then this, because an error the engine wrote as one long
+ *  line is still one line, and one line of two hundred characters widens the row it sits in. */
+export function clip(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit - 1)}…`;
+}
+
 /** How long a gate's summary line may be before it is cut, with the ellipsis counted in. Long
  *  enough for the longest first line any gate template produces ("Images ready for s02e01 — view
  *  Production/s02e01/images/" is 56 characters), short enough that a message written as one
@@ -519,7 +528,26 @@ export function runSituation(run: SituationRun, now: Date | number = Date.now())
   }
 }
 
-/** The document title: the console's entire alerting story, since the spec rules out web
+/** The one row of a show that most wants the person at the console, or undefined when none does:
+ *  the first `waiting` row; else the first `failed` or `crashed` row; else the first row asleep on
+ *  a usage limit (`waitingNote` present); else the first `running` row. "First" is Board order.
+ *
+ *  **One picker, shared by the tab title and the Shows front door**, so the two can never rank a
+ *  show's episodes differently: `titleFor` renders the row this returns, and the front door names
+ *  the same row. The reasons for the order are the title's and are written on `titleFor` below.
+ *
+ *  The usage-limit rung is keyed on `waitingNote` and not on a status, because such a run reads
+ *  `running` (the worker holds the lock while it sleeps), and it sits above the `running` rung for
+ *  the same reason: checked the other way round, a running row with a note would be picked as
+ *  working. Completed, archived and never-run rows match no rung. */
+export function attentionRow(rows: EpisodeRow[]): EpisodeRow | undefined {
+  return rows.find((r) => r.status === "waiting")
+    ?? rows.find((r) => r.status === "failed" || r.status === "crashed")
+    ?? rows.find((r) => waitingNote(r) !== undefined)
+    ?? rows.find((r) => r.status === "running");
+}
+
+/** The document title:the console's entire alerting story, since the spec rules out web
  *  notifications on a LAN (http is not a secure context) and the console makes no sound.
  *
  *  Five forms, read in order of what the person at the tab can do about them. An episode waiting
@@ -569,19 +597,20 @@ export function titleFor(show: TitleShow, rows: EpisodeRow[] | null, now: Date |
   const label = showLabel(show);
   const idle = `${label} console`;
   if (show.readOnly || rows === null) return idle;
-  const waiting = rows.find((r) => r.status === "waiting");
-  if (waiting !== undefined) return `⏸ ${waiting.id} NEEDS YOU — ${label}`;
-  const broken = rows.find((r) => r.status === "failed" || r.status === "crashed");
-  if (broken !== undefined) return `⚠ ${broken.id} ${broken.status === "failed" ? "FAILED" : "CRASHED"} — ${label}`;
-  const limited = rows.find((r) => waitingNote(r) !== undefined);
-  if (limited !== undefined) {
-    const resets = resetLabel(limited.waitingUntil);
-    return `⏳ ${limited.id} WAITING${resets === undefined ? "" : ` · resets ${resets}`} — ${label}`;
+  const row = attentionRow(rows);
+  if (row === undefined) return idle;
+  // The branches test the picked row in `attentionRow`'s own rung order, so the rung that picked a
+  // row is the branch that renders it: a running row carrying a note reaches the `⏳` branch
+  // before the `●` one, exactly as it reached the usage-limit rung before the running one.
+  if (row.status === "waiting") return `⏸ ${row.id} NEEDS YOU — ${label}`;
+  if (row.status === "failed" || row.status === "crashed") return `⚠ ${row.id} ${row.status === "failed" ? "FAILED" : "CRASHED"} — ${label}`;
+  if (waitingNote(row) !== undefined) {
+    const resets = resetLabel(row.waitingUntil);
+    return `⏳ ${row.id} WAITING${resets === undefined ? "" : ` · resets ${resets}`} — ${label}`;
   }
-  const running = rows.find((r) => r.status === "running");
-  if (running !== undefined) {
-    const minutes = Math.floor((since(running.lastEventAt, now) ?? 0) / 60_000);
-    return `● ${running.id} ${running.stage} · ${minutes}m — ${label}`;
+  if (row.status === "running") {
+    const minutes = Math.floor((since(row.lastEventAt, now) ?? 0) / 60_000);
+    return `● ${row.id} ${row.stage} · ${minutes}m — ${label}`;
   }
   return idle;
 }
