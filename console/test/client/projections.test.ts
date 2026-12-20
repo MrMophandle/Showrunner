@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EpisodeRow, RunView, StepRow } from "../../shared/types.js";
 import {
-  STALL_MS, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
+  STALL_MS, attentionRow, clip, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
   iterationLabel, positionStep, progressLabel, quietRow, readOnlyLine, resetLabel, roundLabel,
   runSituation, safeHref, showLabel, showReadFailure, stageLabel, stallState, stalled, titleFor,
   waitingNote, engineDrift, goBackReady, goBackPreviewLines, RENDERERS } from "../../src/projections.js";
@@ -173,6 +173,36 @@ describe("readOnlyLine", () => {
     expect(readOnlyLine("HarborLight-archive", "no run is launched here")).toBe(
       "HarborLight-archive is read-only: no run is launched here. Two registered shows can name one NAS root, and a write in the wrong tree would overwrite a finished season.",
     );
+  });
+});
+
+describe("attentionRow", () => {
+  // One row of each kind the tab title and the Shows front door rank. The limited row is a running
+  // row carrying a waitingNote, which is how the engine reports a run asleep on a usage limit: the
+  // picker must reach it on the usage-limit rung, before the plain running rung.
+  const waiting = row({ id: "s02e04", status: "waiting", stage: "DRAFT_IMAGES" });
+  const failed = row({ id: "s02e03", status: "failed", stage: "DRAFT_AUDIO" });
+  const limited = row({ id: "s02e02", status: "running", stage: "DRAFT_SCRIPT", waitingNote: "waiting for the usage limit to reset" });
+  const running = row({ id: "s02e01", status: "running", stage: "DRAFT_OUTLINE" });
+
+  it("returns undefined for completed, archived and none rows", () => {
+    expect(attentionRow([])).toBeUndefined();
+    expect(attentionRow([row({ status: "completed" }), row({ status: "archived" }), row({ status: "none" })])).toBeUndefined();
+  });
+
+  it("prefers waiting over failed over usage-limited over running", () => {
+    expect(attentionRow([running, limited, failed, waiting])).toBe(waiting);
+    expect(attentionRow([waiting, failed, limited, running])).toBe(waiting);
+    expect(attentionRow([running, limited, failed])).toBe(failed);
+    expect(attentionRow([failed, limited, running])).toBe(failed);
+    expect(attentionRow([running, limited])).toBe(limited);
+    expect(attentionRow([limited, running])).toBe(limited);
+    expect(attentionRow([running])).toBe(running);
+  });
+
+  it("ranks a crashed row with a failed one", () => {
+    const crashed = row({ id: "s02e05", status: "crashed" });
+    expect(attentionRow([running, limited, crashed])).toBe(crashed);
   });
 });
 
@@ -555,6 +585,24 @@ describe("iterationLabel", () => {
   it("says nothing for a step that is not a loop or has had no iteration", () => {
     expect(iterationLabel(step())).toBeUndefined();
     expect(iterationLabel(undefined)).toBeUndefined();
+  });
+});
+
+describe("clip", () => {
+  it("returns short text unchanged", () => {
+    expect(clip("abc", 120)).toBe("abc");
+  });
+
+  it("returns text at the limit unchanged", () => {
+    const text = "x".repeat(120);
+    expect(clip(text, 120)).toBe(text);
+  });
+
+  it("clips over-limit text to the limit with an ellipsis", () => {
+    const clipped = clip("x".repeat(121), 120);
+    expect(clipped).toHaveLength(120);
+    expect(clipped.endsWith("…")).toBe(true);
+    expect(clipped).toBe(`${"x".repeat(119)}…`);
   });
 });
 

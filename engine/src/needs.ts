@@ -71,6 +71,26 @@ function dirs(show: ShowConfig) {
   };
 }
 
+/** One reason an episode's references are not ready, classified by who can fix it and where.
+ *
+ *  `"voice"` is fixable on the console's Casting page: exactly the entries `castingNeeds`
+ *  (`console/server/casting.ts`) will list. `"file"` is fixed by editing the file the line names.
+ *  A `"voice"` entry the Casting page would not list recreates the misdirection this type exists to
+ *  prevent: a remedy that points the author at a page that cannot clear the failure. */
+export interface MissingRef { kind: "voice" | "file"; line: string }
+
+/** The full `NEEDS_REFS: …` guard message for a non-empty `missingRefs` result. The remedy suffix
+ *  follows the kinds present, so a failure the Casting page cannot fix is never sent there. */
+export function refsMessage(missing: MissingRef[]): string {
+  const lines = missing.map((m) => m.line).join("; ");
+  const hasVoice = missing.some((m) => m.kind === "voice");
+  const hasFile = missing.some((m) => m.kind === "file");
+  const remedy = hasVoice && hasFile
+    ? "cast voices from the console's Casting page; the rest name the files to fix"
+    : hasVoice ? "cast voices from the console's Casting page" : "each item names the file to fix";
+  return `NEEDS_REFS: ${lines} — ${remedy}`;
+}
+
 /** One line per reference the outline's cast needs and the show does not have, every subject
  *  looked up in the cast index the same way. Two things are demanded of a subject since spec
  *  2026-11-04 §7 (docs/specs/2026-11-04-the-establishing-shot-design.md): an entry in the index
@@ -106,20 +126,20 @@ function dirs(show: ShowConfig) {
  *  Empty when the outline does not exist, which is a different thing and stays a different thing:
  *  an episode with no outline is the `premise` guard's finding (NEEDS_IDEA), five steps upstream of
  *  `refs-ready`, and the console puts this list on every Board row whatever the row's stage. */
-export async function missingRefs(showRoot: string, episodeId: string, show: ShowConfig): Promise<string[]> {
+export async function missingRefs(showRoot: string, episodeId: string, show: ShowConfig): Promise<MissingRef[]> {
   const d = dirs(show);
   const outlinePath = path.join(showRoot, d.episodes, episodeId, "outline.md");
   if (!(await exists(outlinePath))) return [];
   const { entries: cast, malformed } = parseCastSection(await readFile(outlinePath, "utf8"));
   if (cast.length === 0 && malformed.length === 0) {
-    return ['the outline has no readable ## Cast section (write one line per subject as "- <Name> (<tags>)")'];
+    return [{ kind: "file", line: 'the outline has no readable ## Cast section (write one line per subject as "- <Name> (<tags>)")' }];
   }
   const indexRel = castIndexPath(show);
   const index = await loadCastIndex(showRoot, show);
-  if (index === undefined) return [noCastIndexLine(indexRel)];
+  if (index === undefined) return [{ kind: "file", line: noCastIndexLine(indexRel) }];
 
-  const missing: string[] = [];
-  for (const line of malformed) missing.push(`${line}: not in the \`- <Name> (<tags>)\` grammar`);
+  const missing: MissingRef[] = [];
+  for (const line of malformed) missing.push({ kind: "file", line: `${line}: not in the \`- <Name> (<tags>)\` grammar` });
   for (const entry of cast) {
     const slug = slugName(entry.name);
     const tags = new Set(entry.tags);
@@ -127,23 +147,25 @@ export async function missingRefs(showRoot: string, episodeId: string, show: Sho
     // A tag set naming none of the three the probe routes on reaches no check below, so the
     // entry would pass without ever being looked up. `- Vale (lead, speaks)` is the shape.
     if (!tags.has("recurring") && !tags.has("guest") && !tags.has("location")) {
-      missing.push(`${entry.name}: tags name none of recurring, guest, location (got ${entry.tags.join(", ")})`);
+      missing.push({ kind: "file", line: `${entry.name}: tags name none of recurring, guest, location (got ${entry.tags.join(", ")})` });
       continue;
     }
     const key = castKey(index, entry.name);
     const found = key === undefined ? undefined : index.cast[key];
-    if (found === undefined) { missing.push(`${entry.name}: no entry in ${indexRel} (tried ${slug}, the-${slug})`); continue; }
+    // Voice-kind means "the Casting page lists this subject", and castingNeeds lists only speakers:
+    // a non-speaking subject with no entry is an index file to fix, not a voice to cast.
+    if (found === undefined) { missing.push({ kind: speaks ? "voice" : "file", line: `${entry.name}: no entry in ${indexRel} (tried ${slug}, the-${slug})` }); continue; }
     // A voice: every speaking subject has one, LOCKED, with its WAV on disk. It is the only thing
     // this probe demands of an entry; a face is the shot list's business (see the note above).
     if (speaks) {
       const v = found.voice;
-      if (v === undefined || v === null) missing.push(`${entry.name}: no voice in ${indexRel} (key ${key})`);
-      else if (!voiceReady(found)) missing.push(`${entry.name}: voice is not LOCKED in ${indexRel} (key ${key})`);
+      if (v === undefined || v === null) missing.push({ kind: "voice", line: `${entry.name}: no voice in ${indexRel} (key ${key})` });
+      else if (!voiceReady(found)) missing.push({ kind: "voice", line: `${entry.name}: voice is not LOCKED in ${indexRel} (key ${key})` });
       // An ElevenLabs seat (spec 2026-12-12) is a hosted voice: a non-empty `voice_id` is the whole
       // voice, and `elevenlabs-setup.py recast` drops `ref`, so no WAV is owed. A block without a
       // `voice_id` is still a cloned reference and keeps the WAV demand.
       else if (typeof v.voice_id === "string" && v.voice_id.trim() !== "") continue;
-      else if (typeof v.ref !== "string" || !(await exists(resolveShowPath(showRoot, v.ref)))) missing.push(`${entry.name}: voice WAV missing at ${typeof v.ref === "string" ? v.ref : "(no ref)"} (${indexRel} key ${key})`);
+      else if (typeof v.ref !== "string" || !(await exists(resolveShowPath(showRoot, v.ref)))) missing.push({ kind: "file", line: `${entry.name}: voice WAV missing at ${typeof v.ref === "string" ? v.ref : "(no ref)"} (${indexRel} key ${key})` });
     }
   }
   return missing;

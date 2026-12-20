@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { createApp } from "../server/app.js";
-import { extractAuditionLines } from "../server/casting.js";
+import { extractAuditionLines, slugFiled } from "../server/casting.js";
 import { FAKE_AUDITION, SHOW_KEY_FIXTURE, appWith, makeShow, waitFor, writeIn } from "./helpers.js";
 
 /** The casting routes over the fixture show. The ElevenLabs transport is a fake handed to
@@ -36,6 +36,52 @@ describe("casting needs", () => {
       { slug: "mara-venn", name: "Mara Venn", episodeId: "s02e01", tags: ["speaks", "recurring"] },
       { slug: "old-tobias", name: "Old Tobias", episodeId: "s02e02", tags: ["speaks"] },
     ] });
+  });
+});
+
+const lockedVoice = { ref: "r", ref_text: "t", direction: "d", status: "LOCKED" };
+
+async function slugShow(cast?: Record<string, unknown>) {
+  const root = await makeShow();
+  if (cast !== undefined) await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast }));
+  const w = await appWith(root);
+  const ctx = w.shows.get(SHOW_KEY_FIXTURE);
+  if (ctx === undefined) throw new Error("fixture show missing");
+  return { root, ctx, w };
+}
+
+describe("slugFiled", () => {
+  it("is true for a LOCKED seat under the exact slug", async () => {
+    const { ctx } = await slugShow({ "dock-hand-pim": { name: "Dock Hand Pim", voice: lockedVoice } });
+    expect(await slugFiled(ctx, "dock-hand-pim")).toBe(true);
+  });
+  it("is true for a LOCKED seat under the the- prefix", async () => {
+    const { ctx } = await slugShow({ "the-warden": { name: "The Warden", voice: lockedVoice } });
+    expect(await slugFiled(ctx, "warden")).toBe(true);
+  });
+  it("is true for a LOCKED seat found by its name's slug", async () => {
+    const { ctx } = await slugShow({ pim: { name: "Dock Hand Pim", voice: lockedVoice } });
+    expect(await slugFiled(ctx, "dock-hand-pim")).toBe(true);
+  });
+  it("is false for a seat that is not LOCKED", async () => {
+    const { ctx } = await slugShow({ pim: { name: "Pim", voice: { ...lockedVoice, status: "CANDIDATE" } } });
+    expect(await slugFiled(ctx, "pim")).toBe(false);
+  });
+  it("is false for a slug with no entry and for a show with no index", async () => {
+    const withIndex = await slugShow({ pim: { name: "Pim", voice: lockedVoice } });
+    expect(await slugFiled(withIndex.ctx, "nobody")).toBe(false);
+    const bare = await slugShow();
+    expect(await slugFiled(bare.ctx, "pim")).toBe(false);
+  });
+});
+
+describe("casting takes route", () => {
+  it("carries filed", async () => {
+    const { app } = await castingShow();
+    const yes = await (await app.request(`${base}/dock-hand-pim/takes`)).json() as { filed: boolean };
+    const no = await (await app.request(`${base}/mara-venn/takes`)).json() as { filed: boolean };
+    expect(yes.filed).toBe(true);
+    expect(no.filed).toBe(false);
   });
 });
 
@@ -161,7 +207,7 @@ describe("casting shortlist and takes", () => {
   it("answers an empty list for a character with no casting directory", async () => {
     const { app } = await castingShow();
     const res = await app.request(`${base}/old-tobias/takes`);
-    expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] } });
+    expect(await res.json()).toEqual({ takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] }, filed: false });
   });
 });
 

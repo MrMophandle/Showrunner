@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
+import type { EpisodeRow } from "../../shared/types.js";
 import { Casting } from "../../src/pages/Casting.js";
 import { CastingCharacter } from "../../src/pages/CastingCharacter.js";
 
@@ -19,7 +20,7 @@ interface Served {
   takes: Record<string, {
     takes: { file: string; voice_id: string | null }[];
     log: unknown; shortlist: { voices?: unknown[] } | null;
-    jobs: Job[]; lines: { source: string; lines: string[] };
+    jobs: Job[]; lines: { source: string; lines: string[] }; filed: boolean;
   }>;
   posts: { path: string; body: unknown }[];
   onPost?: (path: string, body: unknown) => void;
@@ -42,7 +43,7 @@ function stubFetch(served: Served): void {
     }
     if (url.includes("/casting/search?")) return json({ voices: served.search ?? [] });
     const takes = /\/casting\/([^/]+)\/takes$/.exec(url);
-    if (takes !== null) return json(served.takes[takes[1]!] ?? { takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] } });
+    if (takes !== null) return json(served.takes[takes[1]!] ?? { takes: [], log: null, shortlist: null, jobs: [], lines: { source: "none", lines: [] }, filed: false });
     if (/\/casting$/.test(url)) return json({ needs: served.needs });
     throw new Error(`unstubbed fetch: ${url}`);
   }) as typeof fetch);
@@ -50,16 +51,29 @@ function stubFetch(served: Served): void {
 
 const FENN = { slug: "fenn", name: "Fenn", episodeId: "s02e04", tags: ["guest", "speaks"] };
 const WARD = { slug: "ward-tech", name: "Ward Tech", episodeId: "s02e04", tags: ["guest", "speaks"] };
+const SPEND = "each audition is one billed ElevenLabs render; casting bills one more, the calibration take. nothing retries itself — a failed job waits for your click.";
+const UNKNOWN = "no character by this name is awaiting a voice — check the address against the casting list.";
 const ALICE = { voice_id: "Abc123", public_owner_id: "o1", name: "Alice", description: null, labels: null, preview_url: null };
 
 function panel(over: Partial<Served["takes"][string]> = {}): Served["takes"][string] {
-  return { takes: [], log: null, shortlist: { voices: [ALICE] }, jobs: [], lines: { source: "script", lines: ["A line,"] }, ...over };
+  return { takes: [], log: null, shortlist: { voices: [ALICE] }, jobs: [], lines: { source: "script", lines: ["A line,"] }, filed: false, ...over };
 }
 
-function mountAt(path: string): void {
+function row(over: Partial<EpisodeRow> = {}): EpisodeRow {
+  return {
+    id: "s02e04", title: "Low Tide", stage: "NEEDS_REFS", status: "failed",
+    needs: { ideaMissing: false, refsMissing: [], imagesMissing: [] },
+    ...over,
+  };
+}
+
+function mountAt(
+  path: string, rows: EpisodeRow[] = [],
+  access: { canAct: boolean; readOnly: boolean } = { canAct: true, readOnly: false },
+): void {
   const value: ConsoleData = {
-    show: null, showError: null, canAct: true, readOnly: false,
-    rows: [], rowsError: null, rowsLoading: false, refetchRows: () => {},
+    show: null, showError: null, canAct: access.canAct, readOnly: access.readOnly,
+    rows, rowsError: null, rowsLoading: false, refetchRows: () => {},
   };
   render(
     <ConsoleContext.Provider value={value}>
@@ -82,6 +96,84 @@ describe("the casting list", () => {
     const fenn = await screen.findByRole("link", { name: /Fenn/ });
     expect(fenn).toHaveAttribute("href", "/shows/harbor/casting/fenn");
     expect(screen.getByRole("link", { name: /Ward Tech/ })).toHaveAttribute("href", "/shows/harbor/casting/ward-tech");
+  });
+});
+
+describe("the casting landing's loop back to the parked run", () => {
+  it("shows reading the cast… while the needs fetch is in flight", () => {
+    vi.stubGlobal("fetch", (() => new Promise(() => {})) as typeof fetch);
+    mountAt("/shows/harbor/casting");
+    screen.getByText("reading the cast…");
+  });
+
+  it("links back to the board from the clear state", async () => {
+    stubFetch({ needs: [], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting");
+    await screen.findByText("casting is clear: every speaking character has a filed voice.");
+    expect(screen.getByRole("link", { name: "back to the board" })).toHaveAttribute("href", "/shows/harbor");
+    expect(screen.queryByText("reading the cast…")).toBeNull();
+  });
+
+  it("lists a run parked on file-kind references with its file lines only and the run link", async () => {
+    stubFetch({ needs: [FENN], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting", [row({
+      runId: "r1",
+      failed: { stepId: "refs-ready", error: "NEEDS_REFS: references missing" },
+      needs: { ideaMissing: false, imagesMissing: [], refsMissing: [
+        { kind: "voice", line: "Mara: no voice in Canon/cast.json (key mara)" },
+        { kind: "file", line: "Vale: voice WAV missing at Production/voice-refs/vale.wav" },
+      ] },
+    })]);
+    await screen.findByRole("heading", { name: "parked on references" });
+    screen.getByText("Vale: voice WAV missing at Production/voice-refs/vale.wav");
+    expect(screen.queryByText(/Mara: no voice/)).toBeNull();
+    expect(screen.getByRole("link", { name: "open the run" })).toHaveAttribute("href", "/shows/harbor/episodes/s02e04/runs/r1");
+  });
+
+  it("tells a refs-ready run with clear references to resume", async () => {
+    stubFetch({ needs: [], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting", [row({ runId: "r1", failed: { stepId: "refs-ready", error: "NEEDS_REFS: x" } })]);
+    await screen.findByText("every reference is in place — open the run and resume it.");
+    screen.getByRole("heading", { name: "parked on references" });
+  });
+
+  it("does not tell a refs-ready run still waiting on voices that every reference is in place", async () => {
+    // The commonest parked state: failed at refs-ready with voices still awaiting casting. The
+    // voice lines live in the needs list above, so the row shows only its id and the run link.
+    stubFetch({ needs: [FENN], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting", [row({
+      runId: "r1",
+      failed: { stepId: "refs-ready", error: "NEEDS_REFS: references missing" },
+      needs: { ideaMissing: false, imagesMissing: [], refsMissing: [{ kind: "voice", line: "Mara: no voice in Canon/cast.json (key mara)" }] },
+    })]);
+    await screen.findByRole("heading", { name: "parked on references" });
+    expect(screen.queryByText("every reference is in place — open the run and resume it.")).toBeNull();
+    expect(screen.queryByText(/Mara: no voice/)).toBeNull();
+    expect(screen.getByRole("link", { name: "open the run" })).toHaveAttribute("href", "/shows/harbor/episodes/s02e04/runs/r1");
+  });
+
+  it("keeps voice-kind-only rows out of the parked section", async () => {
+    stubFetch({ needs: [FENN], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting", [row({
+      status: "none", needs: { ideaMissing: false, imagesMissing: [], refsMissing: [{ kind: "voice", line: "Mara: no voice" }] },
+    })]);
+    await screen.findByRole("link", { name: /Fenn/ });
+    expect(screen.queryByRole("heading", { name: "parked on references" })).toBeNull();
+  });
+
+  it("opens the script in a new tab", async () => {
+    stubFetch({ needs: [FENN], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting");
+    const script = await screen.findByRole("link", { name: "script" });
+    expect(script).toHaveAttribute("target", "_blank");
+    expect(script).toHaveAttribute("rel", "noopener");
+  });
+
+  it("does not nest a main landmark", async () => {
+    stubFetch({ needs: [FENN], takes: {}, posts: [] });
+    mountAt("/shows/harbor/casting");
+    await screen.findByRole("link", { name: /Fenn/ });
+    expect(document.querySelector("main")).toBeNull();
   });
 });
 
@@ -288,18 +380,138 @@ describe("one character's casting screen", () => {
 
   it("a filed character's leftover direction draft is cleared", async () => {
     localStorage.setItem("casting-direction:harbor:fenn", "stale direction from before the cast");
-    stubFetch({ needs: [], posts: [], takes: { fenn: panel() } });
+    stubFetch({ needs: [], posts: [], takes: { fenn: panel({ filed: true }) } });
     mountAt("/shows/harbor/casting/fenn");
     await screen.findByText("this character has a filed voice.");
     await waitFor(() => { expect(localStorage.getItem("casting-direction:harbor:fenn")).toBeNull(); });
   });
 
   it("a character who already has a voice gets a cleared screen with no spending buttons", async () => {
-    stubFetch({ needs: [], posts: [], takes: { fenn: panel() } });
+    stubFetch({ needs: [], posts: [], takes: { fenn: panel({ filed: true }) } });
     mountAt("/shows/harbor/casting/fenn");
     await screen.findByText("this character has a filed voice.");
     expect(screen.queryByRole("button", { name: /audition/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Cast as/ })).toBeNull();
     expect(screen.queryByLabelText("search")).toBeNull();
+  });
+
+  it("names the spend above the voice rows", async () => {
+    stubFetch({ needs: [FENN], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("Alice");
+    expect(screen.getAllByText(SPEND)).toHaveLength(1);
+  });
+
+  it("stays quiet about spend when no voice row is on screen", async () => {
+    stubFetch({ needs: [FENN], posts: [], takes: { fenn: panel({ shortlist: null }) } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("auditions render these script lines");
+    expect(screen.queryByText(SPEND)).toBeNull();
+  });
+
+  it("says filed only when the server says filed", async () => {
+    stubFetch({ needs: [], posts: [], takes: { fenn: panel({ filed: true }) } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("this character has a filed voice.");
+    expect(screen.queryByText(UNKNOWN)).toBeNull();
+  });
+
+  it("tells a bad address to check the casting list", async () => {
+    localStorage.setItem("casting-direction:harbor:fenm", "a draft under a typo'd address");
+    stubFetch({ needs: [FENN], posts: [], takes: { fenm: panel({ filed: false }) } });
+    mountAt("/shows/harbor/casting/fenm");
+    await screen.findByText(UNKNOWN);
+    expect(screen.queryByText("this character has a filed voice.")).toBeNull();
+    expect(screen.getByRole("link", { name: "◂ casting" })).toHaveAttribute("href", "/shows/harbor/casting");
+    expect(screen.queryByRole("button", { name: /audition/ })).toBeNull();
+    expect(screen.queryByLabelText("search")).toBeNull();
+    // Not filed, so the draft-removal backstop does not fire.
+    expect(localStorage.getItem("casting-direction:harbor:fenm")).toBe("a draft under a typo'd address");
+  });
+
+  it("makes no claim before the panel has landed", async () => {
+    vi.stubGlobal("fetch", (async (input: unknown) => {
+      if (/\/casting$/.test(String(input))) return json({ needs: [] });
+      return new Promise<Response>(() => {});
+    }) as typeof fetch);
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByRole("heading", { name: "fenn" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("link", { name: "◂ casting" })).toBeInTheDocument();
+    expect(screen.queryByText("this character has a filed voice.")).toBeNull();
+    expect(screen.queryByText(UNKNOWN)).toBeNull();
+    expect(screen.queryByLabelText("search")).toBeNull();
+    expect(screen.queryByLabelText("delivery direction")).toBeNull();
+  });
+
+  it("offers no audition and no search before the needs list has landed", async () => {
+    // The takes panel can land first; until the needs list says the slug is awaiting a voice, the
+    // screen shows only its shell, so no billed click is offered on an unconfirmed address.
+    vi.stubGlobal("fetch", (async (input: unknown) => {
+      const url = String(input);
+      if (/\/casting\/fenn\/takes$/.test(url)) return json(panel());
+      return new Promise<Response>(() => {});
+    }) as typeof fetch);
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByRole("heading", { name: "fenn" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("link", { name: "◂ casting" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "audition this voice" })).toBeNull();
+    expect(screen.queryByLabelText("search")).toBeNull();
+  });
+
+  it("shows a failed takes fetch on a slug the needs list does not hold", async () => {
+    vi.stubGlobal("fetch", (async (input: unknown) => {
+      const url = String(input);
+      if (/\/casting$/.test(url)) return json({ needs: [FENN] });
+      if (/\/casting\/fenm\/takes$/.test(url)) return json({ error: "takes route exploded" }, 500);
+      throw new Error(`unstubbed fetch: ${url}`);
+    }) as typeof fetch);
+    mountAt("/shows/harbor/casting/fenm");
+    await screen.findByText(/takes route exploded/);
+    expect(screen.queryByText(UNKNOWN)).toBeNull();
+    expect(screen.queryByText("this character has a filed voice.")).toBeNull();
+  });
+
+  it("renders the read-only line and no audition or cast button on a read-only show", async () => {
+    stubFetch({
+      needs: [FENN], posts: [],
+      takes: { fenn: panel({
+        shortlist: { voices: [ALICE, { ...ALICE, voice_id: "Bob456", name: "Bob" }] },
+        takes: [{ file: "Abc123-take1.wav", voice_id: "Abc123" }],
+        jobs: [{ kind: "render", state: "failed", voice_id: "Bob456", error: "exit 2: boom" }],
+      }) },
+    });
+    mountAt("/shows/harbor/casting/fenn", [], { canAct: false, readOnly: true });
+    await screen.findByText("harbor is read-only: no audition or cast is started here. Two registered shows can name one NAS root, and a write in the wrong tree would overwrite a finished season.");
+    await screen.findByText(/exit 2: boom/);
+    expect(screen.queryByRole("button", { name: /audition/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Cast as/ })).toBeNull();
+    expect(screen.queryByText(/write the delivery direction above first/)).toBeNull();
+    expect(document.querySelector(`audio[src*="Abc123-take1.wav"]`)).not.toBeNull();
+    expect(screen.getByLabelText("search")).toBeInTheDocument();
+  });
+
+  it("hides the audition button's lines hint on a read-only show", async () => {
+    stubFetch({ needs: [WARD], posts: [], takes: { "ward-tech": panel({ lines: { source: "none", lines: [] } }) } });
+    mountAt("/shows/harbor/casting/ward-tech", [], { canAct: false, readOnly: true });
+    await screen.findByText("Alice");
+    expect(screen.queryByRole("button", { name: "audition this voice" })).toBeNull();
+    expect(screen.queryByText(/paste the audition lines above first/)).toBeNull();
+  });
+
+  it("opens the character screen's script link in a new tab", async () => {
+    stubFetch({ needs: [FENN], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    const script = await screen.findByRole("link", { name: "script" });
+    expect(script).toHaveAttribute("target", "_blank");
+    expect(script).toHaveAttribute("rel", "noopener");
+  });
+
+  it("does not nest a main landmark on the character screen", async () => {
+    stubFetch({ needs: [FENN], posts: [], takes: { fenn: panel() } });
+    mountAt("/shows/harbor/casting/fenn");
+    await screen.findByText("Alice");
+    expect(document.querySelector("main")).toBeNull();
   });
 });

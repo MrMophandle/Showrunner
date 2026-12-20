@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { post, showPath, useApi, useConsole, useShowKey } from "../api.js";
+import { readOnlyLine } from "../projections.js";
 
 /** One character's casting screen — the guided flow (spec 2026-12-18, reflowed per the UX review
  *  of the same date): the page reads in the order the flow consumes its inputs. First what the
@@ -20,6 +21,8 @@ interface Job { kind: "render" | "file"; state: "queued" | "running" | "done" | 
 interface Panel {
   takes: Take[]; log: unknown; shortlist: { voices?: Candidate[] } | null;
   jobs: Job[]; lines: { source: "script" | "pasted" | "none"; lines: string[] };
+  /** True only when the cast index holds a voiceReady seat reachable from the slug. */
+  filed: boolean;
 }
 
 function labelText(labels: Candidate["labels"]): string {
@@ -56,7 +59,7 @@ export function CastingCharacter() {
   const showKey = useShowKey();
   const { slug = "" } = useParams();
   const navigate = useNavigate();
-  const { show, canAct } = useConsole();
+  const { show, canAct, readOnly } = useConsole();
   const episodesDir = show?.episodesDir ?? "Episodes";
   const needs = useApi<{ needs: Need[] }>(showPath(showKey, "/casting"));
   const panel = useApi<Panel>(showPath(showKey, `/casting/${encodeURIComponent(slug)}/takes`));
@@ -82,7 +85,10 @@ export function CastingCharacter() {
   const [castingVoice, setCastingVoice] = useState<string | null>(null);
 
   const need = needs.data?.needs.find((n) => n.slug === slug) ?? null;
-  const alreadyCast = needs.data !== null && need === null;
+  // A slug missing from the needs list is either filed or a bad address; only the server's
+  // `filed` tells them apart, so neither is claimed before the takes panel lands.
+  const notAwaiting = needs.data !== null && need === null;
+  const alreadyCast = notAwaiting && panel.data?.filed === true;
   const jobs = panel.data?.jobs ?? [];
   const takes = panel.data?.takes ?? [];
   const lines = panel.data?.lines ?? { source: "none" as const, lines: [] };
@@ -191,13 +197,29 @@ export function CastingCharacter() {
   const title = need?.name ?? slug;
   const auditionReady = canAct && !alreadyCast && !fileLive && castingVoice === null && !(linesNeeded && pasted.trim() === "");
 
-  if (alreadyCast) {
+  // Until the needs list lands, the slug is unconfirmed: show only the shell, so no billed
+  // audition button is offered on an address that may not be awaiting a voice.
+  if (needs.data === null) {
     return (
-      <main className="casting">
+      <div className="casting">
         <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
         <h1>{title}</h1>
-        <p className="quiet">this character has a filed voice.</p>
-      </main>
+        {needs.error !== null && <p className="error-line">{needs.error}</p>}
+        {panel.error !== null && <p className="error-line">{panel.error}</p>}
+      </div>
+    );
+  }
+
+  if (notAwaiting) {
+    return (
+      <div className="casting">
+        <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
+        <h1>{title}</h1>
+        {panel.error !== null && <p className="error-line">{panel.error}</p>}
+        {panel.data !== null && (panel.data.filed
+          ? <p className="quiet">this character has a filed voice.</p>
+          : <p className="quiet">no character by this name is awaiting a voice — check the address against the casting list.</p>)}
+      </div>
     );
   }
 
@@ -214,7 +236,7 @@ export function CastingCharacter() {
             <audio controls preload="none" src={v.preview_url} />
           </div>
         )}
-        {state.kind === "idle" && (
+        {state.kind === "idle" && canAct && (
           <div>
             <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
               audition this voice
@@ -227,9 +249,11 @@ export function CastingCharacter() {
         {state.kind === "failed" && (
           <div>
             <p className="error-line">{state.error}</p>
-            <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
-              audition again
-            </button>
+            {canAct && (
+              <button type="button" className="btn btn-small" disabled={!auditionReady} onClick={() => { void audition(v); }}>
+                audition again
+              </button>
+            )}
           </div>
         )}
         {state.kind === "ready" && (
@@ -243,14 +267,18 @@ export function CastingCharacter() {
               </div>
             ))}
             <p className="quiet">casting locks this voice in and deletes the other auditioned voices.</p>
-            <button
-              type="button" className="btn btn-primary"
-              disabled={!canAct || direction.trim() === "" || castingVoice !== null}
-              onClick={() => { void cast(v.voice_id); }}
-            >
-              {castingVoice === v.voice_id ? "casting…" : `Cast as ${title}`}
-            </button>
-            {direction.trim() === "" && <span className="quiet"> write the delivery direction above first</span>}
+            {canAct && (
+              <>
+                <button
+                  type="button" className="btn btn-primary"
+                  disabled={direction.trim() === "" || castingVoice !== null}
+                  onClick={() => { void cast(v.voice_id); }}
+                >
+                  {castingVoice === v.voice_id ? "casting…" : `Cast as ${title}`}
+                </button>
+                {direction.trim() === "" && <span className="quiet"> write the delivery direction above first</span>}
+              </>
+            )}
           </div>
         )}
         {actError !== null && actError.voiceId === v.voice_id && <p className="error-line">{actError.message}</p>}
@@ -259,14 +287,15 @@ export function CastingCharacter() {
   };
 
   return (
-    <main className="casting">
+    <div className="casting">
       <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
       <h1>{title}</h1>
+      {readOnly && <p className="action-reason">{readOnlyLine(showKey, "no audition or cast is started here")}</p>}
       {need !== null && (
         <p>
           {need.tags.map((t) => <span className="chip" key={t}>{t}</span>)}{" "}
           <span className="mono quiet">{need.episodeId}</span>{" "}
-          <a href={showPath(showKey, `/episodes/${encodeURIComponent(need.episodeId)}/files/${encodeURIComponent(episodesDir)}/${encodeURIComponent(need.episodeId)}/script.md`)}>script</a>
+          <a href={showPath(showKey, `/episodes/${encodeURIComponent(need.episodeId)}/files/${encodeURIComponent(episodesDir)}/${encodeURIComponent(need.episodeId)}/script.md`)} target="_blank" rel="noopener">script</a>
         </p>
       )}
       {needs.error !== null && <p className="error-line">{needs.error}</p>}
@@ -322,6 +351,9 @@ export function CastingCharacter() {
       </section>
 
       <section className="casting-voices">
+        {(auditioned.length > 0 || searchRows.length > 0) && (
+          <p className="quiet">each audition is one billed ElevenLabs render; casting bills one more, the calibration take. nothing retries itself — a failed job waits for your click.</p>
+        )}
         {fileLive && <p className="quiet">casting is underway; auditions wait until it finishes.</p>}
         {auditioned.length > 0 && (
           <>
@@ -336,6 +368,6 @@ export function CastingCharacter() {
           </>
         )}
       </section>
-    </main>
+    </div>
   );
 }
