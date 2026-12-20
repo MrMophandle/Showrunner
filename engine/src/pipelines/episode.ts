@@ -6,7 +6,7 @@ import { formatAired, parseEpisodeId } from "../ids.js";
 import { mixFilename, seasonOf, type ShowConfig } from "../show-config.js";
 import { missingBibleFiles } from "../bible.js";
 import { castIndexPath, loadCastIndex, noCastIndexLine } from "../cast.js";
-import { missingRefs, missingShowrunnerImages } from "../needs.js";
+import { missingRefs, missingShowrunnerImages, refsMessage } from "../needs.js";
 import { handEdits } from "../provenance.js";
 import type { StageMap } from "../stages.js";
 import { verdictPass } from "../steps.js";
@@ -353,7 +353,7 @@ export function episodePipeline(opts: EpisodePipelineOptions): Pipeline {
       kind: "guard", id: "refs-ready", dependsOn: ["write-commit"],
       check: async (ctx) => {
         const missing = await missingRefs(ctx.showRoot, ctx.episodeId, show);
-        return missing.length === 0 ? { pass: true, message: "all references present" } : { pass: false, message: `NEEDS_REFS: ${missing.join("; ")} — cast voices from the console's Casting page` };
+        return missing.length === 0 ? { pass: true, message: "all references present" } : { pass: false, message: refsMessage(missing) };
       },
     },
     {
