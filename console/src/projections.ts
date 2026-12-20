@@ -547,7 +547,7 @@ export function attentionRow(rows: EpisodeRow[]): EpisodeRow | undefined {
     ?? rows.find((r) => r.status === "running");
 }
 
-/** The document title:the console's entire alerting story, since the spec rules out web
+/** The document title: the console's entire alerting story, since the spec rules out web
  *  notifications on a LAN (http is not a secure context) and the console makes no sound.
  *
  *  Five forms, read in order of what the person at the tab can do about them. An episode waiting

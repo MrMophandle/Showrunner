@@ -197,11 +197,25 @@ export function CastingCharacter() {
   const title = need?.name ?? slug;
   const auditionReady = canAct && !alreadyCast && !fileLive && castingVoice === null && !(linesNeeded && pasted.trim() === "");
 
+  // Until the needs list lands, the slug is unconfirmed: show only the shell, so no billed
+  // audition button is offered on an address that may not be awaiting a voice.
+  if (needs.data === null) {
+    return (
+      <div className="casting">
+        <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
+        <h1>{title}</h1>
+        {needs.error !== null && <p className="error-line">{needs.error}</p>}
+        {panel.error !== null && <p className="error-line">{panel.error}</p>}
+      </div>
+    );
+  }
+
   if (notAwaiting) {
     return (
       <div className="casting">
         <p><Link to=".." relative="path" className="link-plain">◂ casting</Link></p>
         <h1>{title}</h1>
+        {panel.error !== null && <p className="error-line">{panel.error}</p>}
         {panel.data !== null && (panel.data.filed
           ? <p className="quiet">this character has a filed voice.</p>
           : <p className="quiet">no character by this name is awaiting a voice — check the address against the casting list.</p>)}

@@ -152,7 +152,9 @@ export async function missingRefs(showRoot: string, episodeId: string, show: Sho
     }
     const key = castKey(index, entry.name);
     const found = key === undefined ? undefined : index.cast[key];
-    if (found === undefined) { missing.push({ kind: "voice", line: `${entry.name}: no entry in ${indexRel} (tried ${slug}, the-${slug})` }); continue; }
+    // Voice-kind means "the Casting page lists this subject", and castingNeeds lists only speakers:
+    // a non-speaking subject with no entry is an index file to fix, not a voice to cast.
+    if (found === undefined) { missing.push({ kind: speaks ? "voice" : "file", line: `${entry.name}: no entry in ${indexRel} (tried ${slug}, the-${slug})` }); continue; }
     // A voice: every speaking subject has one, LOCKED, with its WAV on disk. It is the only thing
     // this probe demands of an entry; a face is the shot list's business (see the note above).
     if (speaks) {

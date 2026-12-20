@@ -143,10 +143,21 @@ describe("missingRefs", () => {
     // dropped the face demand), and Quiet Pim, who does not speak and therefore owes no voice —
     // and a guest is no longer satisfied by a WAV someone dropped in a directory.
     await w("Episodes/s02e01/outline.md", "## Cast\n- Ghost (recurring)\n- the Warden (recurring, speaks)\n- Nobody (recurring)\n- Dock Hand Pim (guest, speaks)\n- Quiet Pim (guest)\n");
+    // Nobody has no entry and no `speaks` tag. The console's castingNeeds lists only speakers, so a
+    // voice-kind line would send the operator to a Casting page that says casting is clear: the
+    // missing entry is a file to fix (the index), and the line says so by its kind.
     expect(await missingRefs(root, "s02e01", show)).toEqual([
       { kind: "voice", line: "the Warden: voice is not LOCKED in Canon/cast.json (key the-warden)" },
-      { kind: "voice", line: "Nobody: no entry in Canon/cast.json (tried nobody, the-nobody)" },
+      { kind: "file", line: "Nobody: no entry in Canon/cast.json (tried nobody, the-nobody)" },
       { kind: "voice", line: "Dock Hand Pim: no voice in Canon/cast.json (key pim)" },
+    ]);
+  });
+
+  it("classes a SPEAKING subject with no index entry as voice-kind, because the Casting page lists it", async () => {
+    const { root, w } = await show1();
+    await w("Episodes/s02e01/outline.md", "## Cast\n- Nobody (recurring, speaks)\n");
+    expect(await missingRefs(root, "s02e01", show)).toEqual([
+      { kind: "voice", line: "Nobody: no entry in Canon/cast.json (tried nobody, the-nobody)" },
     ]);
   });
 

@@ -81,7 +81,7 @@ Kind per class (lines keep today's wording verbatim):
 | :119 | no cast index at all | file |
 | :122 | cast line not in the `- <Name> (<tags>)` grammar | file |
 | :130 | tags name none of recurring, guest, location | file |
-| :135 | no entry in cast.json | voice |
+| :135 | no entry in cast.json | voice for a speaking subject; file otherwise (castingNeeds lists only speakers) |
 | :140 | no voice in cast.json | voice |
 | :141 | voice not LOCKED | voice |
 | :146 | voice WAV missing on disk | file |

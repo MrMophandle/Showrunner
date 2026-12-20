@@ -51,9 +51,8 @@ export function Casting() {
               return (
                 <li key={r.id}>
                   <span className="mono">{r.id}</span>
-                  {files.length === 0
-                    ? <p className="quiet">every reference is in place — open the run and resume it.</p>
-                    : <ul className="plain-list">{files.map((m) => <li key={m.line} className="quiet">{m.line}</li>)}</ul>}
+                  {r.needs.refsMissing.length === 0 && <p className="quiet">every reference is in place — open the run and resume it.</p>}
+                  {files.length > 0 && <ul className="plain-list">{files.map((m) => <li key={m.line} className="quiet">{m.line}</li>)}</ul>}
                   {r.runId !== undefined && <Link to={showHref(showKey, `/episodes/${r.id}/runs/${r.runId}`)}>open the run</Link>}
                 </li>
               );
