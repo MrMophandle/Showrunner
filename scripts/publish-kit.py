@@ -5,8 +5,9 @@
 
 Writes Production/<ep>/publish/:
   - upload.md    : ONE self-contained sheet — every upload-page field with this
-                   show's answer, in page order, description (with chapters)
-                   inline. Work top to bottom while uploading.
+                   show's answer, in page order, description inline (no chapters —
+                   they left the description 2026-12-23). Work top to bottom while
+                   uploading.
   - captions.srt : exact captions from the audio manifest (spells the invented words
                    right; auto-captions won't). Upload this in the Subtitles section.
 
