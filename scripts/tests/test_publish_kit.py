@@ -126,8 +126,82 @@ def test_captions_are_numbered_from_one_and_timed_from_the_manifest(episode: Pat
     assert "\n2\n00:00:03,500 --> 00:00:05,500\n" in srt
 
 
-def test_chapters_accumulate_gap_and_duration(episode: Path) -> None:
+def test_captions_accumulate_gap_and_duration(episode: Path) -> None:
+    """The second cue starts at first duration + its own gap_before: 3.0 + 0.5."""
+    _run(episode)
+    srt = (episode / "Production/ep01/publish/captions.srt").read_text()
+    assert "00:00:03,500 --> 00:00:05,500" in srt
+
+
+def test_the_description_carries_no_chapters(episode: Path) -> None:
+    r = _run(episode)
+    assert r.returncode == 0, r.stderr
+    sheet = _sheet(episode)
+    assert "CHAPTERS" not in sheet
+    assert "0:03 the stair" not in sheet
+    assert "- Automatic chapters: leave ON" in sheet
+    assert "chapters (0:00 start) win" not in sheet
+
+
+def test_the_description_layout_is_title_logline_copy_disclosure_playlist(episode: Path) -> None:
+    _run(episode)
+    block = _sheet(episode).split("```")[1].strip("\n")
+    parts = block.split("\n\n")
+    assert parts[0] == "Harbor Lights — S01E01: Slack Water"
+    assert parts[1] == LOGLINE
+    assert parts[2] == "New episodes weekly. Self-contained stories on one stretch of coast."
+    assert parts[3].splitlines()[0] == "—"
+    assert parts[4] == ("Harbor Lights Season 1 playlist: "
+                        "https://www.youtube.com/playlist?list=PLharborlights")
+    assert len(parts) == 5
+
+
+def test_no_chapter_count_line_prints(episode: Path) -> None:
+    out = _run(episode).stdout
+    assert "chapters" not in out
+
+
+def test_filled_config_prints_only_the_result_line(episode: Path) -> None:
+    cfg = json.loads((episode / "showrunner.json").read_text())
+    cfg["publish"]["channelName"] = "A Real Name"
+    (episode / "showrunner.json").write_text(json.dumps(cfg))
+    lines = _run(episode).stdout.strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("PUBLISH_KIT S01E01")
+
+
+def _with_playlists(root: Path, playlists: dict) -> None:
+    cfg = json.loads((root / "showrunner.json").read_text())
+    cfg["publish"]["playlists"] = playlists
+    (root / "showrunner.json").write_text(json.dumps(cfg))
+
+
+def test_a_per_season_playlist_replaces_the_legacy_keys(episode: Path) -> None:
+    _with_playlists(episode, {"1": {"name": "Harbor Lights Season One Deluxe",
+                                    "url": "https://www.youtube.com/playlist?list=PLseason1"}})
     _run(episode)
     sheet = _sheet(episode)
-    assert "0:00 the lamp" in sheet
-    assert "0:03 the stair" in sheet
+    assert ("Harbor Lights Season One Deluxe playlist: "
+            "https://www.youtube.com/playlist?list=PLseason1") in sheet
+    assert "## Playlist\nHarbor Lights Season One Deluxe\n" in sheet
+    assert "Harbor Lights Season 1" not in sheet
+    assert "PLharborlights" not in sheet
+
+
+def test_the_filled_check_follows_the_per_season_url(episode: Path) -> None:
+    cfg = json.loads((episode / "showrunner.json").read_text())
+    cfg["publish"]["channelName"] = "A Real Name"
+    cfg["publish"]["playlistUrl"] = "[PLAYLIST URL]"
+    cfg["publish"]["playlists"] = {"1": {"name": "S1", "url": "https://example.test/pl"}}
+    (episode / "showrunner.json").write_text(json.dumps(cfg))
+    assert "NOTE" not in _run(episode).stdout
+
+
+def test_a_playlists_map_without_this_season_falls_back(episode: Path) -> None:
+    _with_playlists(episode, {"2": {"name": "Harbor Lights Season 2",
+                                    "url": "https://www.youtube.com/playlist?list=PLseason2"}})
+    _run(episode)
+    sheet = _sheet(episode)
+    assert ("Harbor Lights Season 1 playlist: "
+            "https://www.youtube.com/playlist?list=PLharborlights") in sheet
+    assert "PLseason2" not in sheet
