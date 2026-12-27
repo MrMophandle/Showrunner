@@ -36,6 +36,13 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 - Grammar: `[NAME over PRESET]`, where `NAME` is a cast tag exactly as today and `PRESET` is a key of the preset table (§5.2). `over` is lowercase; `NAME` and `PRESET` are written in caps by convention, and the prompt matches them case-insensitively.
 - Scope: the quoted words of that paragraph only. Unquoted words in the paragraph stay the narrator's and take no preset. The next paragraph, tagged or not, is clean; nothing persists.
+- Worked example (Ryan's, 2026-12-26):
+
+  ```
+  [OPHA over COMMS] The comms suddenly came to life, and Opha's voice from the DeadLight came through it clear and small. "It's a small, steady unease, since we closed on the wreck, and it hasn't let up at all. I wanted it logged before I forgot how it started."
+  ```
+
+  Two segments, in order. The narrator reads "The comms suddenly came to life … clear and small." with no fx_override. Opha reads the quoted sentences with fx_override set to the COMMS chain. The mark is stripped from both.
 - `[NAME]` without `over` behaves exactly as before.
 - Attribution without "said X" is unchanged by this design and already works: a tagged paragraph whose quotes have no prose attribution gives its quotes to the tag's speaker and writes no narrator segment.
 
