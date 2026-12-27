@@ -158,6 +158,8 @@ export function buildShowConfig(id: ShowIdentity, cast: string[]): Record<string
       channelName: "[YOUR NAME]",
       playlistUrl: "",
       playlistName: `${id.showName} Season 1`,
+      // The season-playlist table scripts/publish-kit.py reads with a {} default; PR #140 added its SHOW_CONFIG_KEYS row without teaching this template to write it.
+      playlists: {},
       tags: "",
       category: "Film & Animation",
       standingCopy: {
