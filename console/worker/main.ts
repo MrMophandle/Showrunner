@@ -67,6 +67,10 @@ export async function runOnce(opts: WorkerOptions, deps: WorkerDeps = {}): Promi
   const heartbeat = await startHeartbeat(lockFile, tookAt, deps);
 
   try {
+    // What the loader dropped without refusing the file (spec 2026-12-26 §5.2): written once per
+    // segment that holds the lock, inside this `try` so the `finally` releases the lock even when
+    // an append throws.
+    for (const warning of show.warnings ?? []) await note(warning);
     const pipeline = episodePipeline({ show, episodeId: opts.episodeId, engineRoot: opts.engineRoot });
     const agentOpts = { query: sdkQuery, show };
     const executors: Executors = deps.executors ?? { script: scriptExecutor, agent: createAgentExecutor(agentOpts) };

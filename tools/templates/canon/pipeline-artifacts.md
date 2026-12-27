@@ -106,7 +106,9 @@ something — a comms link, a hall, a wall:
   character's own treatment belongs in the cast entry, never in this table.
 - The sibling table `audio.fxPresetNotes` holds one plain sentence per preset,
   which the script editor's legend shows when the mouse rests on the preset's
-  name; the tts-script agent never reads it.
+  name; the tts-script agent never reads it. A note that is not a plain
+  sentence is dropped with a warning in the editor's legend and the worker log,
+  never a refusal.
 - A preset the table does not know is a hard error at the manifest step: the
   stage stops and names the paragraph and the preset, and never guesses a chain
   or drops the mark. An empty table makes every `over` mark that error.

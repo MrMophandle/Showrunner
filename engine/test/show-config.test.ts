@@ -95,16 +95,28 @@ describe("loadShowConfig", () => {
   it("carries an audio.fxPresets row defaulted to {}", () => {
     expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.fxPresets")?.default).toEqual({});
   });
-  it("materialises audio.fxPresetNotes as {} when absent, keeps a configured table, and refuses a bad one by name", async () => {
-    expect((await loadShowConfig(await root(good))).audio?.["fxPresetNotes"]).toEqual({});
-    const notes = { COMMS: "a radio link", HALL: "a big empty volume" };
-    expect((await loadShowConfig(await root({ ...good, audio: { fxPresetNotes: notes } }))).audio?.["fxPresetNotes"]).toEqual(notes);
+  it("materialises audio.fxPresetNotes as {} when absent and keeps a configured table, with warnings: []", async () => {
+    const absent = await loadShowConfig(await root(good));
+    expect(absent.audio?.["fxPresetNotes"]).toEqual({});
+    expect(absent.warnings).toEqual([]);
+    const notes = { COMMS: "a radio link", HALL: "a big empty volume", DOCK: "a stray note for a preset fxPresets does not name" };
+    const kept = await loadShowConfig(await root({ ...good, audio: { fxPresetNotes: notes } }));
+    expect(kept.audio?.["fxPresetNotes"]).toEqual(notes);
+    expect(kept.warnings).toEqual([]);
+  });
+  it("drops a bad audio.fxPresetNotes value with a warning and keeps the rest", async () => {
     for (const bad of [3, null, "", true, ["x"]]) {
-      const dir = await root({ ...good, audio: { fxPresetNotes: { COMMS: bad } } });
-      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(ShowConfigError);
-      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(/audio\.fxPresetNotes\.COMMS/);
+      const cfg = await loadShowConfig(await root({ ...good, audio: { fxPresetNotes: { COMMS: bad, HALL: "a big empty volume" } } }));
+      expect(cfg.audio?.["fxPresetNotes"], JSON.stringify(bad)).toEqual({ HALL: "a big empty volume" });
+      expect(cfg.warnings, JSON.stringify(bad)).toEqual(["showrunner.json: audio.fxPresetNotes.COMMS was ignored: it must be a non-empty string (one sentence describing the preset)"]);
     }
-    await expect(loadShowConfig(await root({ ...good, audio: { fxPresetNotes: "COMMS" } }))).rejects.toThrow(/audio\.fxPresetNotes/);
+    for (const table of ["COMMS", ["COMMS"], 7]) {
+      const cfg = await loadShowConfig(await root({ ...good, audio: { fxPresetNotes: table } }));
+      expect(cfg.audio?.["fxPresetNotes"], JSON.stringify(table)).toEqual({});
+      expect(cfg.warnings, JSON.stringify(table)).toEqual(["showrunner.json: audio.fxPresetNotes was ignored: it must be an object of preset name → one-sentence description"]);
+    }
+    // fxPresets is still refused, and a refusal is not a warning.
+    await expect(loadShowConfig(await root({ ...good, audio: { fxPresets: { COMMS: 7 } } }))).rejects.toThrow(/audio\.fxPresets\.COMMS/);
   });
   it("carries an audio.fxPresetNotes row defaulted to {}", () => {
     expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.fxPresetNotes")?.default).toEqual({});
