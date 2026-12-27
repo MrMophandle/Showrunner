@@ -526,15 +526,20 @@ export interface FileWritten { path: string; hash: string; bytes: number }
  *  then the rest by tag. The narrator is never listed: untagged means narrator. */
 export interface ScriptMarks {
   speakers: { tag: string; name: string; main: boolean }[];
-  presets: { name: string; chain: string }[];
+  /** `about` is the preset's note from `audio.fxPresetNotes` (spec §5.2), present only when the
+   *  show has a non-empty note for that preset — never an empty string, never a key holding `undefined`. */
+  presets: { name: string; chain: string; about?: string }[];
   pauseRange: [number, number];
 }
 
 /** One thing the script names that the show does not know (spec 2026-12-26 §5.7). `line` is the
- *  1-based line of the paragraph that carries the mark. A speaker finding resolves to no cast
- *  entry and to no outline `## Cast` line; a preset finding names no key of `audio.fxPresets`. */
+ *  1-based line of the paragraph that carries the mark. A speaker finding is a tag that is not a
+ *  ready speaker — `why: "no-entry"` when the cast index resolves nothing (`name` is the tag in
+ *  title case), `why: "no-voice"` when it resolves an entry that does not speak or has no LOCKED
+ *  voice (`name` is the entry's display name) — and that no outline `## Cast` line tagged
+ *  `speaks` declares; a preset finding names no key of `audio.fxPresets`. */
 export type ScriptFinding =
-  | { kind: "speaker"; tag: string; name: string; line: number }
+  | { kind: "speaker"; why: "no-entry" | "no-voice"; tag: string; name: string; line: number }
   | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
 export interface ScriptCheck { findings: ScriptFinding[] }
 

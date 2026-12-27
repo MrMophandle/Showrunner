@@ -29,22 +29,32 @@ const AUDIO = {
   narratorSpeakerKey: "narrator",
   authoredPauseRangeSeconds: [0.2, 3.5],
   fxPresets: { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
+  fxPresetNotes: { COMMS: "a radio link, ship to ship or ship to dock" },
 };
 
+/** The `showrunner.json` the fixtures write. It carries the shared `AUDIO` table; `marksShowWithRoot`
+ *  and a test that rewrites the file after the console started spread this and override `audio`
+ *  with their own. */
+const CONFIG = (root: string) => ({
+  showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
+  models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
+  audio: AUDIO,
+});
+
 async function marksShow(opts: { cast?: unknown; audio?: Record<string, unknown>; rawIndex?: string; noIndex?: boolean } = {}) {
+  return (await marksShowWithRoot(opts)).app;
+}
+/** `marksShow`, also returning the show root, for a test that edits the show after the console started. */
+async function marksShowWithRoot(opts: { cast?: unknown; audio?: Record<string, unknown>; rawIndex?: string; noIndex?: boolean } = {}) {
   const root = await makeShow();
   if (opts.audio !== undefined) {
-    await writeIn(root, "showrunner.json", JSON.stringify({
-      showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
-      models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
-      audio: opts.audio,
-    }));
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: opts.audio }));
   }
   if (opts.rawIndex !== undefined) await writeIn(root, "Canon/cast.json", opts.rawIndex);
   else if (opts.cast !== undefined) await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: opts.cast }));
   if (opts.noIndex) await rm(path.join(root, "Canon/cast.json"));
   const w = await appWith(root);
-  return createApp(w.shows, w.stores, {});
+  return { app: createApp(w.shows, w.stores, {}), root };
 }
 async function marks(app: Hono<ShowVars>): Promise<ScriptMarks> {
   const res = await app.request(base);
@@ -62,11 +72,25 @@ describe("GET /script-marks", () => {
       { tag: "VALE", name: "Vale", main: true },
       { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false },
     ]);
+    // HALL has no note, so HALL carries no `about` key at all (spec §5.6) and `toEqual` stays exact.
     expect(body.presets).toEqual([
+      { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" },
+      { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
+    ]);
+    expect("about" in body.presets[1]!).toBe(false);
+    expect(body.pauseRange).toEqual([0.2, 3.5]);
+  });
+  it("answers no `about` for an older config without audio.fxPresetNotes, and ignores a note for a preset the table does not define", async () => {
+    const { fxPresetNotes: _notes, ...older } = AUDIO;
+    expect((await marks(await marksShow({ cast: CAST, audio: older }))).presets).toEqual([
       { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" },
       { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
     ]);
-    expect(body.pauseRange).toEqual([0.2, 3.5]);
+    const stray = { ...AUDIO, fxPresetNotes: { DOCK: "a dockside speaker", HALL: "a big empty volume" } };
+    expect((await marks(await marksShow({ cast: CAST, audio: stray }))).presets).toEqual([
+      { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" },
+      { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000", about: "a big empty volume" },
+    ]);
   });
   it("skips a main-cast name the index does not carry, lists only LOCKED speaking voices, and never lists the narrator", async () => {
     const body = await marks(await marksShow({ cast: CAST, audio: AUDIO }));
@@ -95,6 +119,24 @@ describe("GET /script-marks", () => {
   });
 });
 
+describe("the config is read on every request", () => {
+  // Spec §5.6: the legend reads `showrunner.json` per request, so a preset added to the table
+  // reaches it without a console restart; a file that does not load falls back to the startup config.
+  it("GET /script-marks lists a preset added to showrunner.json after the console started", async () => {
+    const { app, root } = await marksShowWithRoot({ cast: CAST, audio: AUDIO });
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { ...AUDIO.fxPresets, SUIT: "highpass=f=500" } } }));
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL", "SUIT"]);
+  });
+  it("falls back to the config loaded at startup while showrunner.json does not load", async () => {
+    const { app, root } = await marksShowWithRoot({ cast: CAST, audio: AUDIO });
+    await writeIn(root, "showrunner.json", "not json");
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { COMMS: 7 } } }));
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+  });
+});
+
 describe("scriptTags", () => {
   it("reads a plain tag, an over tag and the line, and ignores BEAT and PAUSE", () => {
     const script = '## SCENE ONE\n\n[VALE] "Late again."\n\nHe waited. [BEAT] Nothing.\n\n[PAUSE 2.0]\n\n[Dock Hand Pim over comms] "Tide is turning."\n';
@@ -117,16 +159,60 @@ describe("scriptTags", () => {
   });
 });
 describe("scriptFindings", () => {
-  const index = { version: 1, cast: { vale: { name: "Vale", kind: "human", speaks: true }, "the-warden": { name: "The Warden", kind: "human", speaks: true } } };
+  const index = { version: 1, cast: {
+    narrator: { name: "Narrator", kind: "voice", speaks: true, voice: locked },
+    vale: { name: "Vale", kind: "human", speaks: true, voice: locked },
+    "the-warden": { name: "The Warden", kind: "human", speaks: true, voice: locked },
+  } };
   const presets = { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8" };
   it("flags a tag that resolves to nobody, with its title-cased name", () => {
-    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 }]);
   });
   it("resolves tags the way the index does: THE WARDEN, WARDEN and vale are all known", () => {
     expect(scriptFindings('[THE WARDEN] "a"\n\n[WARDEN] "b"\n\n[vale] "c"\n', index, [], presets)).toEqual([]);
   });
-  it("is silent about a tag the outline already lists", () => {
-    expect(scriptFindings('[JOHNNY] "Hey."\n', index, ["Johnny"], presets)).toEqual([]);
+  const VOICELESS = {
+    harbor: { name: "Harbor", kind: "place", speaks: false },
+    maeve: { name: "Maeve", kind: "human", speaks: true, voice: { ...locked, status: "candidate" } },
+    gull: { name: "The Gull", kind: "animal", speaks: true, silent: true, voice: null },
+  };
+  const indexWithVoiceless = { version: 1, cast: { ...index.cast, ...VOICELESS } };
+  it("flags a tag that resolves to an entry that does not speak, or has no LOCKED voice, with the entry's own name", () => {
+    expect(scriptFindings('[HARBOR] "a"\n\n[maeve] "b"\n\n[GULL] "c"\n', indexWithVoiceless, [], presets)).toEqual([
+      { kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 },
+      { kind: "speaker", why: "no-voice", tag: "maeve", name: "Maeve", line: 3 },
+      { kind: "speaker", why: "no-voice", tag: "GULL", name: "The Gull", line: 5 },
+    ]);
+  });
+  it("a tag naming the narrator is a ready speaker", () => {
+    expect(scriptFindings('[NARRATOR] "a"\n', index, [], presets)).toEqual([]);
+  });
+  it("is silent about a tag the outline lists tagged speaks, under the entry's name or the tag's", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [{ name: "Johnny", tags: ["guest", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[HARBOR] "a"\n', indexWithVoiceless, [{ name: "Harbor", tags: ["location", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[GULL] "c"\n', indexWithVoiceless, [{ name: "The Gull", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[THE GULL] "c"\n', indexWithVoiceless, [{ name: "Gull", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+  });
+  it("is not silenced by an outline line without speaks, for either reason", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [{ name: "Johnny", tags: ["guest"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+    expect(scriptFindings('[HARBOR] "a"\n', indexWithVoiceless, [{ name: "Harbor", tags: ["location"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
+  });
+  // The index files Dock Hand Pim under `pim` (the migration's key, `castKey`'s third step), with
+  // no voice: `castKey(pimIndex, "PIM")` and `castKey(pimIndex, "Dock Hand Pim")` are both `pim`.
+  const pimIndex = { version: 1, cast: { ...index.cast, pim: { name: "Dock Hand Pim", kind: "human", speaks: true } } };
+  it("names a no-voice finding after the outline line that resolves to the same entry", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "PIM", name: "Pim", line: 1 }]);
+  });
+  it("names a no-voice finding after the index entry when no outline line resolves to it", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "PIM", name: "Dock Hand Pim", line: 1 }]);
+  });
+  it("is silenced by a speaks line that resolves through the index to the same entry", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[DOCK HAND PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
   });
   it("flags an unknown preset case-insensitively and names the table", () => {
     expect(scriptFindings('[VALE over BOMMS] "x"\n\n[VALE over comms] "y"\n', index, [], presets))
@@ -155,8 +241,17 @@ describe("withCastLine", () => {
     expect(withCastLine(once, "Johnny")).toBe(once);
     expect(withCastLine(once, "JOHNNY")).toBe(once);
   });
+  it("writes speaks into an existing line that lacks it, and leaves a line that has it alone", () => {
+    const outline = "# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location)\n\n## Beats\n- one\n";
+    expect(withCastLine(outline, "Harbor")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location, speaks)\n\n## Beats\n- one\n");
+    expect(withCastLine(outline, "Vale")).toBe(outline);
+    expect(withCastLine(outline, "HARBOR")).toBe(withCastLine(outline, "Harbor"));
+  });
   it("creates the section at the end when the outline has none", () => {
     expect(withCastLine("# Outline\n\n## Beats\n- one\n", "Johnny")).toBe("# Outline\n\n## Beats\n- one\n\n## Cast\n- Johnny (guest, speaks)\n");
+  });
+  it("writes speaks into the outline's own line for a name the index files under another key", () => {
+    expect(withCastLine("# Ep\n\n## Cast\n- Pim (recurring)\n", "Pim")).toBe("# Ep\n\n## Cast\n- Pim (recurring, speaks)\n");
   });
 });
 describe("tagToName", () => {
@@ -172,11 +267,7 @@ describe("GET /script-check and POST /cast-line", () => {
     const root = await makeShow();
     await writeIn(root, "Canon/cast.json", opts.rawIndex ?? JSON.stringify({ version: 1, cast: CAST }));
     if (opts.noIndex) await rm(path.join(root, "Canon/cast.json"));
-    await writeIn(root, "showrunner.json", JSON.stringify({
-      showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
-      models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
-      audio: AUDIO,
-    }));
+    await writeIn(root, "showrunner.json", JSON.stringify(CONFIG(root)));
     await writeIn(root, SCRIPT, script);
     await writeIn(root, OUTLINE, opts.outline ?? "# Outline\n\n## Cast\n- Vale (lead, speaks)\n");
     await seedRun(root, "s02e01", "r1", opts.events ?? [STARTED, gateOpen("script-gate")]);
@@ -196,7 +287,7 @@ describe("GET /script-check and POST /cast-line", () => {
   it("lists the script's unknown speakers and presets at the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n\n[VALE over BOMMS] "x"\n');
     expect(await findings(app)).toEqual([
-      { kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 },
+      { kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 },
       { kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] },
     ]);
   });
@@ -206,6 +297,19 @@ describe("GET /script-check and POST /cast-line", () => {
     expect(await findings((await atScriptGate(script, { noIndex: true })).app)).toEqual([]);
     const malformed = JSON.stringify({ version: 1, cast: { ...CAST, broken: null } });
     expect(await findings((await atScriptGate(script, { rawIndex: malformed })).app)).toEqual([]);
+  });
+  it("flags a tag that resolves to a voiceless entry, and Add writes speaks into its existing outline line", async () => {
+    const { root, app } = await atScriptGate('[HARBOR] "The tide is in."\n\n[WARDEN] "Late."\n', { outline: "# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location)\n" });
+    expect(await findings(app)).toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
+    expect((await postName(app, { name: "Harbor" })).status).toBe(200);
+    expect(await readFile(path.join(root, OUTLINE), "utf8")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location, speaks)\n");
+    expect(await findings(app)).toEqual([]);
+  });
+  it("GET /script-check knows a preset added to showrunner.json after the console started", async () => {
+    const { root, app } = await atScriptGate('[VALE over SUIT] "x"\n');
+    expect((await findings(app)).map((f) => f.kind)).toEqual(["preset"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { ...AUDIO.fxPresets, SUIT: "highpass=f=500" } } }));
+    expect(await findings(app)).toEqual([]);
   });
   it("answers an empty list when the open gate is not the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });

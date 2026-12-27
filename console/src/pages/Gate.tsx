@@ -137,10 +137,13 @@ function TextArtifact({ url, json, label }: { url: string; json: boolean; label:
 }
 
 /** The script-gate check's findings: for each, the sentence naming what the show does not know,
- *  and the two ways out — "add this character" for a speaker (a `## Cast` line in the outline,
- *  which is what the cast guard downstream reads) and "it's a typo" for either kind, which opens
- *  the script's editor. A preset has no add: the preset table is the show's config, edited by
- *  hand. The editor link asks before leaving typed notes behind, as the artifact's edit link does. */
+ *  and the two ways out — "add this character" for a speaker (a `## Cast` line tagged `speaks` in
+ *  the outline, which is what the cast guard downstream reads) and "it's a typo" for either kind,
+ *  which opens the script's editor. A speaker finding's sentence and button follow its `why`
+ *  (spec 2026-12-26 §5.7): a `"no-entry"` tag is "not in the cast"; a `"no-voice"` tag is "in the
+ *  cast but has no LOCKED voice", with a quiet line saying the casting stop will ask for the voice,
+ *  because the index entry exists and the click only declares that the entry speaks here. A
+ *  preset has no add: the preset table is the show's config, edited by hand. The editor link asks before leaving typed notes behind, as the artifact's edit link does. */
 function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
   findings: ScriptFinding[]; editTo: string | null; canAct: boolean; disabled: boolean; notes: string; onAdd: (name: string) => void;
 }) {
@@ -158,10 +161,17 @@ function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
         <div className="finding" key={`${f.kind}:${f.line}:${f.tag}:${i}`}>
           {f.kind === "speaker" ? (
             <>
-              <span>The script names [{f.tag}], who is not in the cast.</span>
+              {f.why === "no-voice" ? (
+                <>
+                  <span>The script names [{f.tag}], who is in the cast but has no LOCKED voice.</span>
+                  <span className="quiet">The casting stop will ask for the voice.</span>
+                </>
+              ) : (
+                <span>The script names [{f.tag}], who is not in the cast.</span>
+              )}
               {canAct && (
                 <button type="button" className="btn btn-small" disabled={disabled} onClick={() => { onAdd(f.name); }}>
-                  Add {f.name} to this episode's cast
+                  {f.why === "no-voice" ? `Add ${f.name} as a speaker in this episode's cast` : `Add ${f.name} to this episode's cast`}
                 </button>
               )}
               {typo}
@@ -305,7 +315,7 @@ export function Gate() {
     // while the gate on the page is the script gate.
     const standing = isScriptGate ? (check.data?.findings.length ?? 0) : 0;
     if (approved && standing > 0) {
-      const what = standing === 1 ? "1 unknown speaker or preset" : `${standing} unknown speakers or presets`;
+      const what = standing === 1 ? "1 speaker or preset that is not ready" : `${standing} speakers or presets that are not ready`;
       if (!window.confirm(`The script still names ${what}. Approve anyway?`)) return;
     }
     setBusy(approved ? "approve" : "reject");

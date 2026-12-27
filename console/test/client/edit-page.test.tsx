@@ -75,10 +75,11 @@ function fileNotice(hash: string, path = "Episodes/s02e01/script.md") {
  *  can mount the editor on a file other than the script. */
 const FILES_PREFIX = "/api/shows/harbor/episodes/s02e01/runs/r1/files/";
 const MARKS_URL = "/api/shows/harbor/script-marks";
-/** What the marks route answers by default: one main-cast speaker, one other, one preset. */
+/** What the marks route answers by default: two main-cast speakers, two others, one preset with a
+ *  note. Four speakers, so the legend's three-tag cap (spec §5.6) leaves `[MAEVE]` out. */
 const MARKS = {
-  speakers: [{ tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }],
-  presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" }],
+  speakers: [{ tag: "WARDEN", name: "The Warden", main: true }, { tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }, { tag: "MAEVE", name: "Maeve", main: false }],
+  presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" }],
   pauseRange: [0.2, 3.5],
 };
 
@@ -270,8 +271,14 @@ describe("the editor page's marks legend", () => {
     const legend = await screen.findByRole("group", { name: "Marks" });
     expect(within(legend).getByText('[VALE over COMMS] "…"')).toBeInTheDocument();
     expect(within(legend).getByText("[DOCK HAND PIM]")).toBeInTheDocument();
-    expect(within(legend).getByTitle("highpass=f=400,lowpass=f=3000")).toHaveTextContent("COMMS");
-    expect(within(legend).getByText("untagged = narrator")).toBeInTheDocument();
+    // Asserted on the attribute, not with `getByTitle`: testing-library's default normalizer
+    // collapses the title's line break to a space before matching, so a `getByTitle` carrying the
+    // `\n` would never match, and one without it would not prove the line break is there.
+    expect(within(legend).getByText("COMMS")).toHaveAttribute("title", "a radio link, ship to ship or ship to dock\nhighpass=f=400,lowpass=f=3000");
+    expect(within(legend).getByText("[BEAT]")).toHaveAttribute("title", "a 0.8 s pause; the segment splits here");
+    expect(within(legend).getByText("untagged = narrator")).toHaveAttribute("title", "a paragraph with no tag is read in the narrator's voice");
+    expect(within(legend).getByText("any voiced cast name, in caps")).toBeInTheDocument();
+    expect(within(legend).queryByText("[MAEVE]")).toBeNull();
     expect(legend).toHaveAttribute("open");
   });
 

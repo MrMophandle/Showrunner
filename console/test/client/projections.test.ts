@@ -796,33 +796,50 @@ describe("goBackPreviewLines", () => {
 
 describe("scriptMarkLegend", () => {
   const marks: ScriptMarks = {
-    speakers: [{ tag: "WARDEN", name: "The Warden", main: true }, { tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }],
-    presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" }, { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" }],
+    speakers: [{ tag: "WARDEN", name: "The Warden", main: true }, { tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }, { tag: "MAEVE", name: "Maeve", main: false }],
+    presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" }, { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" }],
     pauseRange: [0.2, 3.5],
   };
-  it("builds the examples from the first two main-cast tags and the first preset", () => {
-    expect(scriptMarkLegend(marks).examples).toEqual(['[WARDEN] "…"', '[VALE over COMMS] "…"', "[BEAT]", "[PAUSE 2.0]"]);
+  const texts = (m: ScriptMarks) => scriptMarkLegend(m).examples.map((e) => e.text);
+  it("composes the examples with their hovers from the main cast and the first preset", () => {
+    expect(scriptMarkLegend(marks).examples).toEqual([
+      { text: '[WARDEN] "…"', title: "the quoted words in The Warden's voice; unquoted words stay the narrator's" },
+      { text: '[VALE over COMMS] "…"', title: "Vale's voice through the COMMS preset, quoted words only; nothing carries to the next paragraph" },
+      { text: "[BEAT]", title: "a 0.8 s pause; the segment splits here" },
+      { text: "[PAUSE 2.0]", title: "a pause of exactly n seconds, 0.2 to 3.5; the segment splits here" },
+    ]);
   });
-  it("brackets every speaker tag in order", () => {
-    expect(scriptMarkLegend(marks).speakers).toEqual(["[WARDEN]", "[VALE]", "[DOCK HAND PIM]"]);
-  });
-  it("labels each preset by name with the chain as its title, and words the pause range", () => {
+  it("shows at most three speaker tags, each hovering its display name, with the narrator reminder and the rule", () => {
     const legend = scriptMarkLegend(marks);
-    expect(legend.presets).toEqual([{ label: "COMMS", title: "highpass=f=400,lowpass=f=3000" }, { label: "HALL", title: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" }]);
-    expect(legend.pauseLine).toBe("pause 0.2–3.5 s");
+    expect(legend.narrator).toEqual({ text: "untagged = narrator", title: "a paragraph with no tag is read in the narrator's voice" });
+    expect(legend.speakers).toEqual([{ text: "[WARDEN]", title: "The Warden" }, { text: "[VALE]", title: "Vale" }, { text: "[DOCK HAND PIM]", title: "Dock Hand Pim" }]);
+    expect(legend.speakersNote).toBe("any voiced cast name, in caps");
+    expect(scriptMarkLegend({ ...marks, speakers: [] }).speakers).toEqual([]);
+  });
+  it("hovers a preset with its note and chain, or the chain alone", () => {
+    expect(scriptMarkLegend(marks).presets).toEqual([
+      { label: "COMMS", title: "a radio link, ship to ship or ship to dock\nhighpass=f=400,lowpass=f=3000" },
+      { label: "HALL", title: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
+    ]);
+  });
+  it("says 'the speaker' in the hover when the examples fall back to NAME", () => {
+    expect(scriptMarkLegend({ ...marks, speakers: [] }).examples[0]).toEqual({ text: '[NAME] "…"', title: "the quoted words in the speaker's voice; unquoted words stay the narrator's" });
+  });
+  it("words the pause range", () => {
+    expect(scriptMarkLegend(marks).pauseLine).toBe("pause 0.2–3.5 s");
   });
   it("with no presets drops the over example and says where to add one", () => {
     const legend = scriptMarkLegend({ ...marks, presets: [] });
-    expect(legend.examples).toEqual(['[WARDEN] "…"', "[BEAT]", "[PAUSE 2.0]"]);
+    expect(legend.examples.map((e) => e.text)).toEqual(['[WARDEN] "…"', "[BEAT]", "[PAUSE 2.0]"]);
     expect(legend.noPresetsLine).toBe("none defined — add one to audio.fxPresets in showrunner.json");
   });
   it("with one speaker uses it for both examples; with none falls back to NAME", () => {
-    expect(scriptMarkLegend({ ...marks, speakers: [marks.speakers[0]!] }).examples.slice(0, 2)).toEqual(['[WARDEN] "…"', '[WARDEN over COMMS] "…"']);
-    expect(scriptMarkLegend({ ...marks, speakers: [] }).examples.slice(0, 2)).toEqual(['[NAME] "…"', '[NAME over COMMS] "…"']);
+    expect(texts({ ...marks, speakers: [marks.speakers[0]!] }).slice(0, 2)).toEqual(['[WARDEN] "…"', '[WARDEN over COMMS] "…"']);
+    expect(texts({ ...marks, speakers: [] }).slice(0, 2)).toEqual(['[NAME] "…"', '[NAME over COMMS] "…"']);
   });
   it("draws the examples from the main cast only, and from the whole list when no one is main", () => {
     const pim = marks.speakers[2]!;
-    expect(scriptMarkLegend({ ...marks, speakers: [marks.speakers[1]!, pim] }).examples.slice(0, 2)).toEqual(['[VALE] "…"', '[VALE over COMMS] "…"']);
-    expect(scriptMarkLegend({ ...marks, speakers: [pim] }).examples.slice(0, 2)).toEqual(['[DOCK HAND PIM] "…"', '[DOCK HAND PIM over COMMS] "…"']);
+    expect(texts({ ...marks, speakers: [marks.speakers[1]!, pim] }).slice(0, 2)).toEqual(['[VALE] "…"', '[VALE over COMMS] "…"']);
+    expect(texts({ ...marks, speakers: [pim] }).slice(0, 2)).toEqual(['[DOCK HAND PIM] "…"', '[DOCK HAND PIM over COMMS] "…"']);
   });
 });

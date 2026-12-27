@@ -195,14 +195,16 @@ export function Edit() {
         {file.error !== null && <span className="error-line">{file.error}</span>}
       </header>
       {readOnly && <p className="action-reason">{readOnlyLine(showKey, "this file is read here and edited where the show is writable")}</p>}
-      {/* The marks legend (spec §5.6): the show's own speaker tags, fx presets and pause range,
-          drawn only on a `script.md`. A marks fetch that failed draws nothing and says nothing —
-          the editor is not the legend's hostage, so the box fills from the file read either way. */}
+      {/* The marks legend (spec §5.6): example marks, the narrator rule with three of the show's
+          speaker tags, and the fx presets, drawn only on a `script.md`. Every item carries a
+          `title` hover saying what the mark does; a preset's hover is its note and its chain. A
+          marks fetch that failed draws nothing and says nothing — the editor is not the legend's
+          hostage, so the box fills from the file read either way. */}
       {legend !== null && (
         <details className="marks-legend" open aria-label="Marks">
           <summary>Marks</summary>
-          <div className="marks-row"><span className="quiet">Marks</span>{legend.examples.map((e) => <code key={e}>{e}</code>)}<span className="quiet">({legend.pauseLine})</span></div>
-          <div className="marks-row"><span className="quiet">Speakers</span><code>untagged = narrator</code>{legend.speakers.map((s) => <code key={s}>{s}</code>)}</div>
+          <div className="marks-row"><span className="quiet">Marks</span>{legend.examples.map((e) => <code key={e.text} title={e.title}>{e.text}</code>)}<span className="quiet">({legend.pauseLine})</span></div>
+          <div className="marks-row"><span className="quiet">Speakers</span><code title={legend.narrator.title}>{legend.narrator.text}</code>{legend.speakers.map((s) => <code key={s.text} title={s.title}>{s.text}</code>)}<span className="quiet">{legend.speakersNote}</span></div>
           <div className="marks-row"><span className="quiet">Presets</span>{legend.presets.length === 0 ? <span className="quiet">{legend.noPresetsLine}</span> : legend.presets.map((p) => <code key={p.label} title={p.title}>{p.label}</code>)}</div>
         </details>
       )}

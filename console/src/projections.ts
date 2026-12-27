@@ -937,13 +937,18 @@ export function goBackReady(input: { to: string; notes: string; preview: GoBackP
  *  gate's preset finding — and they must not drift apart. */
 export const NO_PRESETS_LINE = "none defined — add one to audio.fxPresets in showrunner.json";
 
-/** The script editor's marks legend, composed from the show's own `ScriptMarks` (spec §5.6). */
+/** The script editor's marks legend, composed from the show's own `ScriptMarks` (spec §5.6). Every
+ *  item carries a `title`, the hover that says what the mark does; the hover texts are spec §5.6's. */
 export interface ScriptMarkLegend {
-  /** The example marks, in order: a plain tag, an `over` tag (absent when there are no presets), `[BEAT]`, `[PAUSE 2.0]`. */
-  examples: string[];
-  /** The speaker tags, bracketed, main cast first. Empty when the index gave none. */
-  speakers: string[];
-  /** One per preset: the name to show, and the chain for the title tooltip. */
+  /** The example marks with their hovers, in order: a plain tag, an `over` tag (absent when there are no presets), `[BEAT]`, `[PAUSE 2.0]`. */
+  examples: { text: string; title: string }[];
+  /** `untagged = narrator` and its hover. */
+  narrator: { text: string; title: string };
+  /** At most three speaker tags, bracketed, main cast first, each hovering the entry's display name. Empty when the index gave none. */
+  speakers: { text: string; title: string }[];
+  /** The quiet words after the speaker examples: the rule, which matters more than the roster. */
+  speakersNote: string;
+  /** One per preset: the name, and the hover — the note, a line break, the chain; or the chain alone. */
   presets: { label: string; title: string }[];
   /** `pause 0.2–3.5 s` from the range. */
   pauseLine: string;
@@ -951,29 +956,47 @@ export interface ScriptMarkLegend {
   noPresetsLine: string;
 }
 
+/** The length of a `[BEAT]` in seconds: the attribution law's number, 0.8 s in
+ *  `tools/templates/canon/pipeline-artifacts.md` ("`[BEAT]` is 0.8 s") and in every show's
+ *  attribution law as of 2026-12-26 (spec §5.6). A show that changes it would need a config key,
+ *  not planned. */
+export const BEAT_SECONDS = 0.8;
+
+/** The most speaker tags the legend's Speakers row shows (spec §5.6); the route still answers all. */
+const SPEAKER_EXAMPLES = 3;
+
 /** The lines of the script editor's marks legend. The two example tags are the first two of the
  *  main cast, in the list's order; a show whose index marks no one as main cast draws them from
  *  the whole list instead. A show with one such speaker uses that one twice, and a show with no
- *  speakers at all uses the placeholder `NAME`. The `over` example uses the first
- *  preset and is left out when the show defines no presets, because there is then no preset for
- *  it to name. */
+ *  speakers at all uses the placeholder `NAME`, whose hover says "the speaker". Each example's hover
+ *  names the display name of the same pool entry its tag came from. The `over` example uses the
+ *  first preset and is left out when the show defines no presets, because there is then no preset
+ *  for it to name. The Speakers row shows the first three of the route's speakers (main cast first),
+ *  each hovering its display name, and then the rule `any voiced cast name, in caps`. */
 export function scriptMarkLegend(marks: ScriptMarks): ScriptMarkLegend {
   const main = marks.speakers.filter((s) => s.main);
   const pool = main.length > 0 ? main : marks.speakers;
-  const first = pool[0]?.tag ?? "NAME";
-  const second = pool[1]?.tag ?? first;
+  const first = pool[0];
+  const second = pool[1] ?? first;
+  const tag = (s: ScriptMarks["speakers"][number] | undefined): string => s?.tag ?? "NAME";
+  const name = (s: ScriptMarks["speakers"][number] | undefined): string => s?.name ?? "the speaker";
   const preset = marks.presets[0];
+  const [lo, hi] = marks.pauseRange;
   const examples = [
-    `[${first}] "…"`,
-    ...(preset !== undefined ? [`[${second} over ${preset.name}] "…"`] : []),
-    "[BEAT]",
-    "[PAUSE 2.0]",
+    { text: `[${tag(first)}] "…"`, title: `the quoted words in ${name(first)}'s voice; unquoted words stay the narrator's` },
+    ...(preset !== undefined
+      ? [{ text: `[${tag(second)} over ${preset.name}] "…"`, title: `${name(second)}'s voice through the ${preset.name} preset, quoted words only; nothing carries to the next paragraph` }]
+      : []),
+    { text: "[BEAT]", title: `a ${BEAT_SECONDS} s pause; the segment splits here` },
+    { text: "[PAUSE 2.0]", title: `a pause of exactly n seconds, ${lo} to ${hi}; the segment splits here` },
   ];
   return {
     examples,
-    speakers: marks.speakers.map((s) => `[${s.tag}]`),
-    presets: marks.presets.map((p) => ({ label: p.name, title: p.chain })),
-    pauseLine: `pause ${marks.pauseRange[0]}–${marks.pauseRange[1]} s`,
+    narrator: { text: "untagged = narrator", title: "a paragraph with no tag is read in the narrator's voice" },
+    speakers: marks.speakers.slice(0, SPEAKER_EXAMPLES).map((s) => ({ text: `[${s.tag}]`, title: s.name })),
+    speakersNote: "any voiced cast name, in caps",
+    presets: marks.presets.map((p) => ({ label: p.name, title: p.about !== undefined ? `${p.about}\n${p.chain}` : p.chain })),
+    pauseLine: `pause ${lo}–${hi} s`,
     noPresetsLine: NO_PRESETS_LINE,
   };
 }
