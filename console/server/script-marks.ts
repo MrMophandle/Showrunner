@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { castKey, loadCastIndex, parseCastSection, slugName, voiceReady, type CastIndex, type OutlineCastEntry } from "@showrunner/engine";
+import { castKey, loadCastIndex, loadShowConfig, parseCastSection, slugName, voiceReady, type CastIndex, type OutlineCastEntry, type ShowConfig } from "@showrunner/engine";
 import { gateView } from "./gates.js";
 import type { RunStore } from "./runs.js";
 import type { ShowContext } from "./show.js";
@@ -18,7 +18,13 @@ import type { ScriptCheck, ScriptFinding, ScriptMarks } from "../shared/types.js
  *
  *  **Every failure is an empty list, never an error.** The legend is a convenience; the editor
  *  must open whether or not the cast index exists or parses, so a missing or unreadable index
- *  answers `speakers: []` and the presets and pause range are still served. */
+ *  answers `speakers: []` and the presets and pause range are still served.
+ *
+ *  **The legend and the script-gate check read `showrunner.json` on every request** (spec §5.6,
+ *  ruling R-09). The console loads the show config once at startup into `ctx.show` for everything
+ *  else; `scriptMarks` and `scriptCheck` load it again through `currentShow`, so a preset added to
+ *  `audio.fxPresets` reaches both without a console restart. A file that does not load falls back
+ *  to the startup config, never to an error. */
 
 const DEFAULT_PAUSE_RANGE: [number, number] = [0.2, 3.5];
 
@@ -29,10 +35,23 @@ export function speakerTag(name: string): string {
   return name.trim().replace(LEADING_THE, "").trim().toUpperCase();
 }
 
+/** The show config as `showrunner.json` reads at this request (spec §5.6): the console loads it once
+ *  at startup for everything else, but a preset added to `audio.fxPresets` must reach the legend and
+ *  the check without a restart. A file that does not load — mid-edit, not JSON, refused by the
+ *  loader — falls back to the startup config, never to an error. */
+async function currentShow(ctx: ShowContext): Promise<ShowConfig> {
+  try {
+    return await loadShowConfig(ctx.showRoot);
+  } catch {
+    return ctx.show;
+  }
+}
+
 export async function scriptMarks(ctx: ShowContext): Promise<ScriptMarks> {
-  const audio = ctx.show.audio ?? {};
+  const show = await currentShow(ctx);
+  const audio = show.audio ?? {};
   return {
-    speakers: await speakers(ctx, audio),
+    speakers: await speakers(ctx, show, audio),
     presets: presets(audio),
     pauseRange: pauseRange(audio),
   };
@@ -55,9 +74,9 @@ function pauseRange(audio: Record<string, unknown>): [number, number] {
 /** The whole speaker computation sits inside one try: the index is parsed but not shape-checked,
  *  so a malformed entry (a `null` in the cast map) can throw in `castKey` or `voiceReady` as well
  *  as in the load. Any throw is `[]`, so the route never answers non-200 for a readable show. */
-async function speakers(ctx: ShowContext, audio: Record<string, unknown>): Promise<ScriptMarks["speakers"]> {
+async function speakers(ctx: ShowContext, show: ShowConfig, audio: Record<string, unknown>): Promise<ScriptMarks["speakers"]> {
   try {
-    const index = await loadCastIndex(ctx.showRoot, ctx.show);
+    const index = await loadCastIndex(ctx.showRoot, show);
     return index === undefined ? [] : orderedSpeakers(index, audio);
   } catch {
     return [];
@@ -198,7 +217,9 @@ export function tagToName(tag: string): string {
 /** Empty unless the run's open gate is the script gate. An unreadable script is no findings, an
  *  unreadable outline is no outline cast, and a cast index that is absent, unreadable or malformed
  *  is no findings at all (spec §5.7): the index is parsed but not shape-checked, so a malformed
- *  entry can throw inside `castKey`, and that throw is caught here as well. */
+ *  entry can throw inside `castKey`, and that throw is caught here as well. The cast index and the
+ *  preset table both come from the config as `showrunner.json` reads at this request (`currentShow`,
+ *  spec §5.6). */
 export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: string, runId: string): Promise<ScriptCheck> {
   const gate = await gateView(ctx, store, episodeId, runId);
   if (gate === undefined || gate.stepId !== "script-gate") return { findings: [] };
@@ -208,8 +229,9 @@ export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: 
   let outlineCast: OutlineCastEntry[] = [];
   try { outlineCast = parseCastSection(await readFile(path.join(dir, "outline.md"), "utf8")).entries; } catch { /* no outline cast */ }
   let index: CastIndex | undefined;
-  try { index = await loadCastIndex(ctx.showRoot, ctx.show); } catch { index = undefined; }
-  const table = ctx.show.audio?.["fxPresets"];
+  const show = await currentShow(ctx);
+  try { index = await loadCastIndex(ctx.showRoot, show); } catch { index = undefined; }
+  const table = show.audio?.["fxPresets"];
   const presets: Record<string, string> = {};
   if (typeof table === "object" && table !== null) {
     for (const [k, v] of Object.entries(table as Record<string, unknown>)) if (typeof v === "string") presets[k] = v;

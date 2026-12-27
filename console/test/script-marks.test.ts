@@ -31,20 +31,28 @@ const AUDIO = {
   fxPresets: { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
 };
 
+/** The `showrunner.json` the fixtures write, without its audio block: a test that rewrites the
+ *  file after the console started spreads this and supplies its own `audio`. */
+const CONFIG = (root: string) => ({
+  showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
+  models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
+  audio: AUDIO,
+});
+
 async function marksShow(opts: { cast?: unknown; audio?: Record<string, unknown>; rawIndex?: string; noIndex?: boolean } = {}) {
+  return (await marksShowWithRoot(opts)).app;
+}
+/** `marksShow`, also returning the show root, for a test that edits the show after the console started. */
+async function marksShowWithRoot(opts: { cast?: unknown; audio?: Record<string, unknown>; rawIndex?: string; noIndex?: boolean } = {}) {
   const root = await makeShow();
   if (opts.audio !== undefined) {
-    await writeIn(root, "showrunner.json", JSON.stringify({
-      showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
-      models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
-      audio: opts.audio,
-    }));
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: opts.audio }));
   }
   if (opts.rawIndex !== undefined) await writeIn(root, "Canon/cast.json", opts.rawIndex);
   else if (opts.cast !== undefined) await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: opts.cast }));
   if (opts.noIndex) await rm(path.join(root, "Canon/cast.json"));
   const w = await appWith(root);
-  return createApp(w.shows, w.stores, {});
+  return { app: createApp(w.shows, w.stores, {}), root };
 }
 async function marks(app: Hono<ShowVars>): Promise<ScriptMarks> {
   const res = await app.request(base);
@@ -92,6 +100,24 @@ describe("GET /script-marks", () => {
     expect(body.pauseRange).toEqual([0.2, 3.5]);
     expect(body.presets).toEqual([]);
     expect(body.speakers.map((s) => s.tag)).toEqual(["DOCK HAND PIM", "VALE", "WARDEN"]);   // no main cast: all by tag
+  });
+});
+
+describe("the config is read on every request", () => {
+  // Spec §5.6: the legend reads `showrunner.json` per request, so a preset added to the table
+  // reaches it without a console restart; a file that does not load falls back to the startup config.
+  it("GET /script-marks lists a preset added to showrunner.json after the console started", async () => {
+    const { app, root } = await marksShowWithRoot({ cast: CAST, audio: AUDIO });
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { ...AUDIO.fxPresets, SUIT: "highpass=f=500" } } }));
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL", "SUIT"]);
+  });
+  it("falls back to the config loaded at startup while showrunner.json does not load", async () => {
+    const { app, root } = await marksShowWithRoot({ cast: CAST, audio: AUDIO });
+    await writeIn(root, "showrunner.json", "not json");
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { COMMS: 7 } } }));
+    expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
   });
 });
 
@@ -207,11 +233,7 @@ describe("GET /script-check and POST /cast-line", () => {
     const root = await makeShow();
     await writeIn(root, "Canon/cast.json", opts.rawIndex ?? JSON.stringify({ version: 1, cast: CAST }));
     if (opts.noIndex) await rm(path.join(root, "Canon/cast.json"));
-    await writeIn(root, "showrunner.json", JSON.stringify({
-      showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
-      models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
-      audio: AUDIO,
-    }));
+    await writeIn(root, "showrunner.json", JSON.stringify(CONFIG(root)));
     await writeIn(root, SCRIPT, script);
     await writeIn(root, OUTLINE, opts.outline ?? "# Outline\n\n## Cast\n- Vale (lead, speaks)\n");
     await seedRun(root, "s02e01", "r1", opts.events ?? [STARTED, gateOpen("script-gate")]);
@@ -247,6 +269,12 @@ describe("GET /script-check and POST /cast-line", () => {
     expect(await findings(app)).toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
     expect((await postName(app, { name: "Harbor" })).status).toBe(200);
     expect(await readFile(path.join(root, OUTLINE), "utf8")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location, speaks)\n");
+    expect(await findings(app)).toEqual([]);
+  });
+  it("GET /script-check knows a preset added to showrunner.json after the console started", async () => {
+    const { root, app } = await atScriptGate('[VALE over SUIT] "x"\n');
+    expect((await findings(app)).map((f) => f.kind)).toEqual(["preset"]);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { ...AUDIO.fxPresets, SUIT: "highpass=f=500" } } }));
     expect(await findings(app)).toEqual([]);
   });
   it("answers an empty list when the open gate is not the script gate", async () => {
