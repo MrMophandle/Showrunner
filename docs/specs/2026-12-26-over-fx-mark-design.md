@@ -1,6 +1,6 @@
 # The `over` mark: a per-line fx preset named in the script — design
 
-**Date:** 2026-12-26. **Status:** approved by Ryan on 2026-12-26. **Size:** a small change (prompt law + one config key + one regex + one legend on the editor page), so this document is the whole design and there is no builder check. Amended 2026-12-26 with §5.6 at Ryan's request.
+**Date:** 2026-12-26. **Status:** approved by Ryan on 2026-12-26. **Size:** a small change (prompt law + one config key + one regex + one legend on the editor page), so this document is the whole design and there is no builder check. Amended 2026-12-26 with §5.6 (the editor legend) and §5.7 (the script-gate check) at Ryan's request.
 
 ## 1 · Intent
 
@@ -12,8 +12,9 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 - **Goal:** the showrunner types `[NAME over PRESET]` and the rendered line carries the preset's filter, with no other change to his workflow.
 - **Goal:** a preset is defined once, by name, in the show's config, and the script never carries a filter string.
+- **Goal:** a bracket tag naming a speaker the cast does not know, typed by hand, is a question at the script gate — "add this character, or was it a typo?" — and never a failed run (Ryan, 2026-12-26). A preset the table does not know is the same kind of line, without the add button.
 - **Goal:** the script editor shows, at the top, a quick reference of the marks with the show's real cast tags and the real preset names, so the showrunner never has to remember or look them up (Ryan, 2026-12-26).
-- **Non-goal:** validating the mark before synthesis. Ryan chose the prompt-only build (§4) knowing a typo surfaces late; a validator is §4's approach B, deferred.
+- **Non-goal:** validating the mark mechanically at synthesis. Ryan chose the prompt-only build (§4); the manifest step's hard error stays the backstop. §5.7 asks the question earlier, at the script gate, where the fix is a keystroke.
 - **Non-goal:** teaching the writer agents the mark. Ryan's words on 2026-12-26: "I'm less concerned about the writers using it. I wanted it for myself when I'm manually editing the script."
 - **Anti-goal:** a bracket mark reaching spoken text. The listener must never hear "Opha over comms".
 
@@ -113,6 +114,30 @@ Presets   COMMS
 **Where the data comes from.** One new read-only route, `GET /api/shows/:show/script-marks`, answering `ScriptMarks` (new in `console/shared/types.ts`): `{ speakers: { tag: string; name: string; main: boolean }[]; presets: { name: string; chain: string }[]; pauseRange: [number, number] }`. The server builds it from the cast index through the engine's `engine/src/cast.ts` helpers, from `audio.mainCast`, `audio.fxPresets` and `audio.authoredPauseRangeSeconds` in the show config. A show whose cast index cannot be read answers `speakers: []`, and the page then shows only the marks and presets lines; the editor must never fail to open because the legend did.
 
 **Where the rendering logic lives.** The lines are composed by a pure helper in `console/src/projections.ts`, `scriptMarkLegend(marks: ScriptMarks): { examples: string[]; speakers: string[]; presets: { label: string; title: string }[]; pauseLine: string }`, unit-tested on Harbor Lights fixtures (Vale, the Warden, Pim, Maeve); the component only lays them out. One client test renders the editor on a `script.md` path with the route mocked and asserts the block is present with a Harbor Lights tag, and a second renders it on `outline.md` and asserts the block is absent.
+
+### 5.7 The script-gate check: "add this character, or was it a typo?"
+
+**Why here.** A speaker typed as `[JOHNNY]` while editing is today a hard error at the manifest step, after approval and after the commit (the cast guard `refs-ready` reads only the outline's `## Cast`). Ryan's expectation (2026-12-26): "I expect it to not fail, and to mark 'Johnny' as a voice that will need to be cast." Of the three places to ask — the open script gate, the stopped run after the guard, a new engine gate — Ryan chose the script gate (option 1): the script is still his to edit, the question is answered before approval, and nothing in the engine changes.
+
+**What the showrunner sees** on the Gate page when the open gate is `script-gate`, under the artifact and above the notes box, one line per finding:
+
+```
+The script names [JOHNNY], who is not in the cast.
+   [ Add Johnny to this episode's cast ]   [ It's a typo — open the editor ]
+
+The script names preset BOMMS, which is not in audio.fxPresets.
+   Presets: COMMS, SUIT, PA, BULKHEAD, HALL, LOG, BREAKING          [ Open the editor ]
+```
+
+- **A speaker finding** is a `[TAG]` or `[TAG over PRESET]` whose TAG resolves to no cast-index entry (`castKey`) **and** to no line of the outline's `## Cast` (by `slugName` equality). A tag already listed in the outline is not a finding: the cast guard will stop for it and the Casting page will list it, which is the designed route.
+- **A preset finding** is an `over` mark whose PRESET is not a key of `audio.fxPresets`, compared without regard to case. The line names every preset in the table.
+- `[BEAT]` and `[PAUSE n]` are never findings.
+- **"Add <Name>"** appends `- <Name> (guest, speaks)` to the outline's `## Cast` section (creating the section at the end of the outline if it has none), where `<Name>` is the tag in title case (`[DOCK HAND PIM]` → `Dock Hand Pim`). It is the one write the console makes to a file the open gate does not list. `editableArtifact`'s rule — the outline is not editable at the script gate "because nothing downstream would notice the edit" — does not hold for the Cast section: `refs-ready` reads exactly that section downstream, so this write is fenced on its own: the open gate must be `script-gate`, the run lock must not be held, and the write publishes a `file` notice for the outline like any editor save.
+- **"Open the editor"** is the existing edit link for the script.
+- The lines refresh on every `file` notice for the script, so a corrected typo disappears on save.
+- **Approve with findings standing** asks once, in the browser's confirm: "The script still names N unknown speaker(s) or preset(s). Approve anyway?" Approval is not blocked: the manifest step's hard error remains the backstop, and the showrunner may know better.
+
+**Where it lives.** A read-only route `GET …/runs/:run/script-check` answering `ScriptCheck` (findings for the run's script; an empty list when no gate is open, when the open gate is not `script-gate`, or when the script or the cast index cannot be read); a write route `POST …/runs/:run/cast-line` with body `{ name }`; the pure scan `scriptFindings(script, index, outlineCast, presets)` beside Task 3's `scriptMarks` in `console/server/script-marks.ts`, unit-tested on Harbor Lights.
 
 ## 6 · Left to the builder
 

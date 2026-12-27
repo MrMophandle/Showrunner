@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A script paragraph tagged `[NAME over PRESET]` keeps NAME's voice and runs its quoted words through a named ffmpeg filter preset, and the script editor shows a quick reference of the marks with the show's real cast tags and real preset names.
+**Goal:** A script paragraph tagged `[NAME over PRESET]` keeps NAME's voice and runs its quoted words through a named ffmpeg filter preset; the script editor shows a quick reference of the marks with the show's real cast tags and real preset names; and a tag naming an unknown speaker or preset is a question at the script gate rather than a failed run.
 
 **Architecture:** Prompt-only on the audio side (spec §4, approach A): the preset table is one new show-config key, `audio.fxPresets`, which the loader materialises with a `{}` default so the tts-script prompt can render it as `{{show.audio.fxPresets}}`; the agent writes the chain into the segment's existing `fx_override`. One regex in the manifest validator widens so a leaked `over` mark is caught. The console gains one read-only route that assembles cast tags and presets, a pure projection that composes the legend's lines, and a block on the editor page shown only for `script.md`.
 
@@ -28,6 +28,8 @@
 3. A leaked mark in mixed case, `[Vale over COMMS]`, or with a multi-word name, `[DOCK HAND PIM over PA]`: both must fail the validator; a mark opens with a capital letter by the attribution law. (Task 2 tests.)
 4. A cast index that cannot be read, or that names a speaker in `audio.mainCast` who has no entry: the marks route answers `speakers: []` or skips the name, and the editor still opens. (Task 3 tests "answers an empty speaker list when the cast index is unreadable" and "skips a main-cast name the index does not carry".)
 5. An entry that speaks but whose voice is `null` (silent by design) or not LOCKED: not a tag the legend offers, because the tts-script agent would refuse it. (Task 3 test "lists only speaking entries whose voice is LOCKED".)
+6. A tag the outline's `## Cast` already lists but the index does not yet carry: not a finding, because the cast guard and the Casting page already own that case; a finding here would make "Add" a no-op that never clears. (Task 5 test "is silent about a tag the outline already lists".)
+7. "Add Johnny" clicked twice, or on an outline with no `## Cast` section: one line, not two; the section is created when absent. (Task 5 tests "appends once" and "creates the section".)
 
 ---
 
@@ -43,6 +45,7 @@
 - `console/server/script-marks.ts` (new) — `scriptMarks(ctx)`; `console/server/app.ts` — the route; `console/test/script-marks.test.ts` (new).
 - `console/src/projections.ts` — `scriptMarkLegend`; `console/test/client/projections.test.ts`.
 - `console/src/pages/Edit.tsx` — the block; `console/src/console.css`; `console/test/client/edit-page.test.tsx`.
+- `console/server/script-marks.ts` — also `scriptFindings` and `addCastLine` (Task 5); `console/server/app.ts` — the `script-check` and `cast-line` routes; `console/src/pages/Gate.tsx` — the findings block and the approve confirm; `console/test/client/gate-page.test.tsx`.
 
 ---
 
@@ -478,6 +481,209 @@ Expected: PASS; grep prints nothing.
 ```bash
 git add console/src/projections.ts console/src/pages/Edit.tsx console/src/console.css console/test/client/projections.test.ts console/test/client/edit-page.test.tsx
 git commit -m "feat(console): the marks legend on the script editor — the show's cast tags, its fx presets and the pause range, shown only for script.md"
+```
+
+---
+
+### Task 5: The script-gate check — "add this character, or was it a typo?"
+
+**Files:**
+- Modify: `console/shared/types.ts` (after `ScriptMarks`)
+- Modify: `console/server/script-marks.ts` (two more exports)
+- Modify: `console/server/app.ts` (two routes beside the `files/*` POST at :1279)
+- Modify: `console/src/pages/Gate.tsx` (a block between the artifacts and the notes box; the approve handler at :233; the SSE effect at :206)
+- Modify: `console/src/console.css`
+- Test: `console/test/script-marks.test.ts` (extend), `console/test/client/gate-page.test.tsx` (extend)
+
+**Interfaces:**
+- Consumes: `castKey`, `slugName`, `parseCastSection`, `loadCastIndex`, `hashFile` from `@showrunner/engine`; `writeAtomically` from `./artifacts.js`; `readLock` from `./workers.js`; `gateView` from `./gates.js`; `store.publishFile`; `checkIds`, `readJsonBody` in `app.ts`; `post`, `useApi`, `editHref` in `src/api.ts`.
+- Produces, in `console/shared/types.ts`:
+
+```ts
+/** One thing the script names that the show does not know (spec 2026-12-26 §5.7). `line` is the
+ *  1-based line of the paragraph that carries the mark. A speaker finding resolves to no cast
+ *  entry and to no outline `## Cast` line; a preset finding names no key of `audio.fxPresets`. */
+export type ScriptFinding =
+  | { kind: "speaker"; tag: string; name: string; line: number }
+  | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
+export interface ScriptCheck { findings: ScriptFinding[] }
+```
+
+and in `console/server/script-marks.ts`:
+
+```ts
+/** The marks a script carries: one per paragraph that opens with a bracket tag that is not BEAT or PAUSE. */
+export function scriptTags(script: string): { tag: string; preset?: string; line: number }[];
+export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: string[], presets: Record<string, string>): ScriptFinding[];
+/** Appends `- <name> (guest, speaks)` to the outline's `## Cast` (created at the end when absent). Returns the new text. Idempotent on an already-listed name (by slugName). */
+export function withCastLine(outline: string, name: string): string;
+/** `[DOCK HAND PIM]` → "Dock Hand Pim". */
+export function tagToName(tag: string): string;
+export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: string, runId: string): Promise<ScriptCheck>;
+```
+
+- [ ] **Step 1: Write the failing pure tests** in `console/test/script-marks.test.ts`:
+
+```ts
+describe("scriptTags", () => {
+  it("reads a plain tag, an over tag and the line, and ignores BEAT and PAUSE", () => {
+    const script = '## SCENE ONE\n\n[VALE] "Late again."\n\nHe waited. [BEAT] Nothing.\n\n[PAUSE 2.0]\n\n[Dock Hand Pim over comms] "Tide is turning."\n';
+    expect(scriptTags(script)).toEqual([{ tag: "VALE", line: 3 }, { tag: "Dock Hand Pim", preset: "comms", line: 9 }]);
+  });
+});
+describe("scriptFindings", () => {
+  const index = { version: 1, cast: { vale: { name: "Vale", kind: "human", speaks: true }, "the-warden": { name: "The Warden", kind: "human", speaks: true } } };
+  const presets = { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8" };
+  it("flags a tag that resolves to nobody, with its title-cased name", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+  });
+  it("resolves tags the way the index does: THE WARDEN, WARDEN and vale are all known", () => {
+    expect(scriptFindings('[THE WARDEN] "a"\n\n[WARDEN] "b"\n\n[vale] "c"\n', index, [], presets)).toEqual([]);
+  });
+  it("is silent about a tag the outline already lists", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, ["Johnny"], presets)).toEqual([]);
+  });
+  it("flags an unknown preset case-insensitively and names the table", () => {
+    expect(scriptFindings('[VALE over BOMMS] "x"\n\n[VALE over comms] "y"\n', index, [], presets))
+      .toEqual([{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 1, presets: ["COMMS", "HALL"] }]);
+  });
+  it("flags both halves of one mark when both are unknown", () => {
+    expect(scriptFindings('[JOHNNY over BOMMS] "x"\n', index, [], presets).map((f) => f.kind)).toEqual(["speaker", "preset"]);
+  });
+  it("treats a missing index as knowing nobody", () => {
+    expect(scriptFindings('[VALE] "x"\n', undefined, [], presets)).toEqual([{ kind: "speaker", tag: "VALE", name: "Vale", line: 1 }]);
+  });
+});
+describe("withCastLine", () => {
+  it("appends to an existing ## Cast section, once", () => {
+    const outline = "# Outline\n\n## Cast\n- Vale (lead, speaks)\n\n## Beats\n- one\n";
+    const once = withCastLine(outline, "Johnny");
+    expect(once).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Johnny (guest, speaks)\n\n## Beats\n- one\n");
+    expect(withCastLine(once, "Johnny")).toBe(once);
+    expect(withCastLine(once, "JOHNNY")).toBe(once);
+  });
+  it("creates the section at the end when the outline has none", () => {
+    expect(withCastLine("# Outline\n\n## Beats\n- one\n", "Johnny")).toBe("# Outline\n\n## Beats\n- one\n\n## Cast\n- Johnny (guest, speaks)\n");
+  });
+});
+describe("tagToName", () => {
+  it("title-cases each word", () => { expect(tagToName("DOCK HAND PIM")).toBe("Dock Hand Pim"); expect(tagToName("johnny")).toBe("Johnny"); });
+});
+```
+
+- [ ] **Step 2: Run them to verify they fail**, then implement the four pure functions in `console/server/script-marks.ts`. `scriptTags` matches a paragraph's first line against `/^\[([^\]]+)\]/` and splits the inside on `\s+over\s+` (case-insensitive `over`); it drops `BEAT` and `PAUSE …`. `scriptFindings` resolves a tag with `castKey(index, tag)` when `index` is defined, else nobody; an outline name matches when `slugName(name) === slugName(tag)`; a preset matches when some table key equals the preset ignoring case; one speaker finding and one preset finding at most per mark, speaker first. `withCastLine` finds the `## Cast` heading line, then the end of its section (the next heading or EOF, trailing blank lines excluded), and inserts the line there; absent the heading it appends `\n## Cast\n- <name> (guest, speaks)\n`, ensuring exactly one blank line before the heading.
+
+Run: `cd console && npx vitest run test/script-marks.test.ts`
+Expected: PASS.
+
+- [ ] **Step 3: Write the failing route tests** in the same file, using Task 3's `marksShow` plus `seedRun`/`writeIn` from `./helpers.js`:
+
+```ts
+describe("GET /script-check and POST /cast-line", () => {
+  const SCRIPT = "Episodes/s02e01/script.md";
+  const OUTLINE = "Episodes/s02e01/outline.md";
+  async function atScriptGate(script: string, outline = "# Outline\n\n## Cast\n- Vale (lead, speaks)\n") {
+    const root = await makeShow();
+    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: CAST }));
+    await writeIn(root, "showrunner.json", /* makeShow's five keys + */ JSON.stringify({ ..., audio: AUDIO }));
+    await writeIn(root, SCRIPT, script);
+    await writeIn(root, OUTLINE, outline);
+    await seedRun(root, "s02e01", "r1", [
+      { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } },
+      { stepId: "script-gate", kind: "gate_opened", payload: { attempt: 1, message: "Approve script-gate." } },
+    ]);
+    const w = await appWith(root);
+    return { root, app: createApp(w.shows, w.stores, {}), store: w.stores.get(SHOW_KEY_FIXTURE)! };
+  }
+  const check = `http://local/api/shows/${SHOW_KEY_FIXTURE}/episodes/s02e01/runs/r1/script-check`;
+  const castLine = `http://local/api/shows/${SHOW_KEY_FIXTURE}/episodes/s02e01/runs/r1/cast-line`;
+
+  it("lists the script's unknown speakers and presets at the script gate", …)   // '[JOHNNY] "Hey guys!"\n\n[VALE over BOMMS] "x"\n' → two findings as scriptFindings gives them
+  it("answers an empty list when the open gate is not the script gate", …)      // seed gate_opened on outline-gate instead → { findings: [] }
+  it("answers an empty list when no gate is open", …)                            // no gate_opened → { findings: [] }
+  it("POST cast-line appends the line, publishes a file notice for the outline, and the finding clears", …)
+      // POST { name: "Johnny" } → 200 { path: OUTLINE, hash }; outline on disk ends "- Johnny (guest, speaks)\n" inside ## Cast;
+      // a subscriber (store.subscribe) saw { type: "file", path: OUTLINE }; GET script-check now has no speaker finding for JOHNNY
+  it("POST cast-line is refused when the open gate is not the script gate (403), when the run is held (409), and with no name (400)", …)
+      // 409: writeLock(root, "s02e01", "r1", process.pid)
+});
+```
+
+Write each `…` body with the assertions the comment names.
+
+- [ ] **Step 4: Run them to verify they fail**, then implement `scriptCheck` and the two routes.
+
+`scriptCheck(ctx, store, episodeId, runId)`: `gateView` → if undefined or `stepId !== "script-gate"` return `{ findings: [] }`; read `<episodesDir>/<id>/script.md` and `outline.md` (an unreadable script → `[]`; an unreadable outline → `outlineCast = []`); `loadCastIndex` inside `try` (any error → `undefined`); `presets` = `ctx.show.audio?.["fxPresets"]` filtered to string values; return `scriptFindings(...)` with `parseCastSection(outline).entries.map((e) => e.name)`.
+
+Routes in `app.ts`, beside the `files/*` POST, in the same style (`checkIds`, `readJsonBody`, `readLock`):
+- `GET /api/shows/:show/episodes/:id/runs/:run/script-check` → `c.json(await scriptCheck(ctx, store, id, run))`.
+- `POST /api/shows/:show/episodes/:id/runs/:run/cast-line`: body `name` must be a non-empty string (400); `gateView` must be open at `script-gate` (403, `"a cast line is added from the script gate only"`); lock not held (409, same wording as the file route); read the outline (404 when absent); `writeAtomically(abs, withCastLine(text, name))`; `hashFile`; `store.publishFile(id, run, rel, hash)`; answer `{ path: rel, hash, bytes }` as `FileWritten`. The outline's path is `path.join(ctx.showRoot, ctx.episodesDir, id, "outline.md")` with `rel` the show-relative form.
+
+Run: `cd console && npm run typecheck && npx vitest run test/script-marks.test.ts`
+Expected: PASS.
+
+- [ ] **Step 5: Write the failing page tests** in `console/test/client/gate-page.test.tsx`. The fetch stub there is keyed on url; add a mutable `findings: ScriptFinding[]` the `GET …/script-check` url answers with, and a `POST …/cast-line` stub that records its body and answers `{ path: "Episodes/s02e01/outline.md", hash: "c".repeat(64), bytes: 1 }`.
+
+```ts
+it("asks about an unknown speaker at the script gate, and 'Add' posts the name then refetches the check", async () => {
+  findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+  mount(gateView());
+  expect(await screen.findByText(/The script names \[JOHNNY\], who is not in the cast/)).toBeInTheDocument();
+  findings = [];
+  fireEvent.click(screen.getByRole("button", { name: "Add Johnny to this episode's cast" }));
+  await waitFor(() => expect(castLinePosts).toEqual([{ name: "Johnny" }]));
+  await waitFor(() => expect(screen.queryByText(/who is not in the cast/)).toBeNull());
+});
+it("names the presets for an unknown preset and offers only the editor", async () => {
+  findings = [{ kind: "preset", preset: "BOMMS", tag: "OPHA", line: 3, presets: ["COMMS", "HALL"] }];
+  mount(gateView());
+  expect(await screen.findByText(/The script names preset BOMMS, which is not in audio\.fxPresets/)).toBeInTheDocument();
+  expect(screen.getByText("Presets: COMMS, HALL")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+  expect(screen.getByRole("link", { name: "It's a typo — open the editor" })).toHaveAttribute("href", EDIT_HREF);
+});
+it("refetches the check when the script is saved", async () => {
+  findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+  mount(gateView());
+  await screen.findByText(/\[JOHNNY\]/);
+  findings = [];
+  deliver(fileNotice(...SCRIPT_PATH, new hash...));   // the file's existing notice helper, or the equivalent for this test file
+  await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+});
+it("asks once before approving with findings standing, and does not post when the answer is no", async () => {
+  findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  mount(gateView());
+  await screen.findByText(/\[JOHNNY\]/);
+  fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+  expect(window.confirm).toHaveBeenCalledWith("The script still names 1 unknown speaker or preset. Approve anyway?");
+  expect(gatePosts).toEqual([]);
+});
+it("asks nothing at a gate that is not the script gate", async () => {
+  mount(gateView({ stepId: "outline-gate", artifacts: [...] }));
+  // the check url is never fetched
+});
+```
+
+Read the test file's existing stubs (`stubFetch`, `deliver`, the POST recorder for `/gate`) and reuse them; name the recorders as the file does.
+
+- [ ] **Step 6: Run them to verify they fail**, then implement in `console/src/pages/Gate.tsx`:
+
+- `const isScriptGate = gate.data?.stepId === "script-gate";` and `const check = useApi<ScriptCheck>(isScriptGate ? \`${base}/script-check\` : null);`.
+- In the SSE effect, when a `file` message's `path` ends with `script.md` and `isScriptGate`, call `check.refetch()`.
+- Between the artifacts and the notes box, when `isScriptGate && check.data !== null && check.data.findings.length > 0`, a `<section className="script-check" aria-label="Unknown names in the script">` with one `<div className="finding">` per finding: for a speaker, the sentence `The script names [TAG], who is not in the cast.` then a `btn btn-small` button "Add <Name> to this episode's cast" (disabled while `busy !== null`) and the editor link "It's a typo — open the editor" (`editHref(showKey, episodeId, runId, scriptArtifact.path)`, guarded by the same notes confirm the artifact's edit link uses); for a preset, `The script names preset <PRESET>, which is not in audio.fxPresets.`, a `quiet` line `Presets: <names joined by ", ">`, and the editor link alone.
+- `async function addCastLine(name: string)`: `post(\`${base}/cast-line\`, { name })`, then `check.refetch()`; errors go to the page's `setError`.
+- In `answer(approved)`: when `approved && (check.data?.findings.length ?? 0) > 0`, first `window.confirm(\`The script still names ${n} unknown speaker${n === 1 ? "" : "s"} or preset${n === 1 ? "" : "s"}. Approve anyway?\`)` — use exactly "1 unknown speaker or preset" for n = 1 and "N unknown speakers or presets" for n > 1; a `false` returns without posting.
+- CSS: `.script-check` uses the `.editor-notice` look; `.finding` is a flex row that wraps with `gap: 0.5rem 0.8rem; align-items: baseline;`; `.finding + .finding { margin-top: 0.4rem; }`. No new colour.
+
+Run: `cd console && npm run typecheck && npx vitest run`
+Expected: PASS. Then the show-name grep from Global Constraints: no output.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add console/shared/types.ts console/server/script-marks.ts console/server/app.ts console/src/pages/Gate.tsx console/src/console.css console/test/script-marks.test.ts console/test/client/gate-page.test.tsx
+git commit -m "feat(console): the script-gate check — an unknown speaker tag asks 'add or typo' and an unknown preset names the table, before approval"
 ```
 
 ---
