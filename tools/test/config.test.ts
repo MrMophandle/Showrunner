@@ -57,6 +57,8 @@ describe("buildShowConfig: every key a reader reads", () => {
     const root = await mkdtemp(path.join(tmpdir(), "showrunner-config-"));
     await writeFile(path.join(root, "showrunner.json"), JSON.stringify(buildShowConfig(identity, ["Vale"]), null, 2) + "\n", "utf8");
     const loaded = await loadShowConfig(root);
+    // This assertion now guards the scaffold's preset notes, since the loader warns instead of refusing.
+    expect(loaded.warnings).toEqual([]);
     expect(loaded.showName).toBe("Harbor Lights");
     expect(loaded.showSlug).toBe("HarborLights");
     expect(loaded.promptsDir).toBe("prompts");

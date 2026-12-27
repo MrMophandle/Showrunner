@@ -199,13 +199,16 @@ export function Edit() {
           speaker tags, and the fx presets, drawn only on a `script.md`. Every item carries a
           `title` hover saying what the mark does; a preset's hover is its note and its chain. A
           marks fetch that failed draws nothing and says nothing — the editor is not the legend's
-          hostage, so the box fills from the file read either way. */}
+          hostage, so the box fills from the file read either way. A marks fetch that succeeded
+          with `notices` (a showrunner.json that did not load, or a value the loader dropped)
+          says each one as a quiet line under the three rows; an empty `notices` adds nothing. */}
       {legend !== null && (
         <details className="marks-legend" open aria-label="Marks">
           <summary>Marks</summary>
           <div className="marks-row"><span className="quiet">Marks</span>{legend.examples.map((e) => <code key={e.text} title={e.title}>{e.text}</code>)}<span className="quiet">({legend.pauseLine})</span></div>
           <div className="marks-row"><span className="quiet">Speakers</span><code title={legend.narrator.title}>{legend.narrator.text}</code>{legend.speakers.map((s) => <code key={s.text} title={s.title}>{s.text}</code>)}<span className="quiet">{legend.speakersNote}</span></div>
           <div className="marks-row"><span className="quiet">Presets</span>{legend.presets.length === 0 ? <span className="quiet">{legend.noPresetsLine}</span> : legend.presets.map((p) => <code key={p.label} title={p.title}>{p.label}</code>)}</div>
+          {marks.data?.notices.map((n) => <p className="quiet" key={n}>{n}</p>)}
         </details>
       )}
       {conflict !== null && (

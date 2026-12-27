@@ -411,6 +411,7 @@ describe("the attribution law and the tts-script prompt state the over mark alik
     expect(text).toContain("Nothing persists");
     expect(text).toContain("`audio.fxPresets` in `showrunner.json`");
     expect(text).toContain("`audio.fxPresetNotes`");
+    expect(text).toContain("A note that is not a plain sentence is dropped with a warning in the editor's legend and the worker log, never a refusal.");
     expect(text).toContain("a hard error at the manifest step");
     expect(text).toContain("\"Marks\" legend");
   });

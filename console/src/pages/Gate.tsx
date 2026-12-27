@@ -505,6 +505,9 @@ export function Gate() {
         })}
       </section>
 
+      {/* The check's notices (spec §5.6): a showrunner.json that did not load, or a value the
+          loader dropped, said as quiet lines above the findings, with findings or without. */}
+      {isScriptGate && check.data !== null && check.data.notices.map((n) => <p key={n} className="quiet">{n}</p>)}
       {isScriptGate && check.data !== null && check.data.findings.length > 0 && (
         <ScriptFindings
           findings={check.data.findings}

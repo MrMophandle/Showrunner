@@ -167,12 +167,14 @@ const GO_BACK_PREVIEW = { ok: true, reset: ["publish-copy", "tts-script"], cross
  *  the findings between the page's first read and its refetch. Reset in `beforeEach` rather than in
  *  `stubFetch`, because each test sets it before `mount` and `mount` is what calls `stubFetch`. */
 let findings: ScriptFinding[] = [];
+/** The check's `notices` at this moment, mutable and reset in `beforeEach` like `findings`. */
+let notices: string[] = [];
 const CHECK_SUFFIX = `/runs/${RUN_ID}/script-check`;
 
 function stubFetch(view: GateView) {
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith(CHECK_SUFFIX)) return new Response(JSON.stringify({ findings }), { status: 200 });
+    if (url.endsWith(CHECK_SUFFIX)) return new Response(JSON.stringify({ findings, notices }), { status: 200 });
     if (url.endsWith("/cast-line") && init?.method === "POST") return new Response(JSON.stringify({ path: "Episodes/s02e01/outline.md", hash: "c".repeat(64), bytes: 1 }), { status: 200 });
     if (url.endsWith("/go-back") && init?.method === "POST") return new Response(JSON.stringify({ runId: RUN_ID, pid: 4242, reset: [], crossedGates: [], agents: [] }), { status: 200 });
     if (url.includes("/go-back?to=")) return new Response(JSON.stringify(GO_BACK_PREVIEW), { status: 200 });
@@ -226,6 +228,7 @@ function positionOf(container: HTMLElement, text: string): number {
 beforeEach(() => {
   disk.script = SCRIPT_LINE;
   findings = [];
+  notices = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
 
@@ -691,6 +694,19 @@ describe("the script-gate check", () => {
     await screen.findByText(/\[JOHNNY\]/);
     fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
     expect(window.confirm).toHaveBeenCalledWith("The script still names 2 speakers or presets that are not ready. Approve anyway?");
+  });
+  it("shows a config notice above the findings, with findings or without", async () => {
+    const notice = "showrunner.json did not load, so this is the table from startup: showrunner.json at /tmp/x/showrunner.json is not valid JSON: Unexpected token";
+    findings = [];
+    notices = [notice];
+    const without = mount(gateView());
+    expect(await screen.findByText(notice)).toHaveClass("quiet");
+    expect(screen.getByRole("button", { name: "approve attempt 1" })).toBeEnabled();
+    without.unmount();
+    findings = [{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    const { container } = mount(gateView());
+    await screen.findByText(/The script names \[JOHNNY\]/);
+    expect(positionOf(container, notice)).toBeLessThan(positionOf(container, "The script names [JOHNNY]"));
   });
   it("asks nothing at a gate that is not the script gate", async () => {
     findings = [{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 12 }];

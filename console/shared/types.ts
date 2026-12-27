@@ -530,6 +530,11 @@ export interface ScriptMarks {
    *  show has a non-empty note for that preset — never an empty string, never a key holding `undefined`. */
   presets: { name: string; chain: string; about?: string }[];
   pauseRange: [number, number];
+  /** Sentences about the config this answer was built from (spec 2026-12-26 §5.6). When
+   *  `showrunner.json` did not load, the first is "showrunner.json did not load, so this is the
+   *  table from startup: <message>" and the startup config's `warnings` follow it; when it loaded,
+   *  this is that load's `warnings`. `[]` when there is nothing to say. Always an array. */
+  notices: string[];
 }
 
 /** One thing the script names that the show does not know (spec 2026-12-26 §5.7). `line` is the
@@ -541,7 +546,15 @@ export interface ScriptMarks {
 export type ScriptFinding =
   | { kind: "speaker"; why: "no-entry" | "no-voice"; tag: string; name: string; line: number }
   | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
-export interface ScriptCheck { findings: ScriptFinding[] }
+export interface ScriptCheck {
+  findings: ScriptFinding[];
+  /** Sentences about the config the check read (spec 2026-12-26 §5.6), by the same rule as
+   *  `ScriptMarks.notices`: when `showrunner.json` did not load, "showrunner.json did not load, so
+   *  this is the table from startup: <message>" followed by the startup config's `warnings`; when it
+   *  loaded, that load's `warnings`. `[]` when there is nothing to say, and `[]` on every early
+   *  return (no open script gate, an unreadable script, a throw while finding). Always an array. */
+  notices: string[];
+}
 
 /** Everything the Gate page draws: the question the gate is asking, the files it is asking about,
  *  and the evidence the pipeline gathered before it asked.

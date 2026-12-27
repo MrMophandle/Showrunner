@@ -47,6 +47,12 @@ export interface ShowConfig {
   visual?: Record<string, unknown>;
   video?: Record<string, unknown>;
   publish?: Record<string, unknown>;
+  /** The notes the loader took without refusing the file (spec 2026-12-26 §5.2, amended
+   *  2026-12-27): one sentence per value it dropped, each naming `showrunner.json` and the key.
+   *  `loadShowConfig` sets it to an array, `[]` when it dropped nothing, on every config it
+   *  returns. The field stays optional because a `ShowConfig` built by hand never passed through
+   *  the loader. */
+  warnings?: string[];
 }
 
 /** One key of `showrunner.json`, as a dotted path, with who requires it and the default where one
@@ -111,7 +117,7 @@ export const SHOW_CONFIG_KEYS: readonly ShowConfigKey[] = [
   { path: "audio.voiceRefsDir", requiredBy: "none", default: "Production/voice-refs", readBy: "nothing at this commit, and no script site names it. **Plan L1 (2026-10-31) removed both readers**: the `tts-script` step's `<voiceRefsDir>/refs.json` input and engine/src/needs.ts's voice lookup both read the voice registry, which the cast index replaced — and the index names each voice's WAV by path, so no reader has to build one. engine/src/pipelines/episode.ts still resolves the key into a local (kept for Plan L2's casting steps, which write the WAVs into the directory); the directory itself is where a show's voice references live" },
   { path: "audio.castingLanguage", requiredBy: "none", default: "en", readBy: "console/server/casting.ts (library search pin); scripts/audition.py grows no search in this plan" },
   { path: "audio.fxPresets", requiredBy: "none", default: {}, readBy: "tools/templates/prompts/tts-script.md through {{show.audio.fxPresets}} (engine/src/prompt-template.ts renders the object as JSON — the loader below materialises {} so the prompt never renders a hole); console/server/script-marks.ts (the editor's marks legend). A table of preset name → ffmpeg -af chain for the script's [NAME over PRESET] mark (spec 2026-12-26 §5.2)" },
-  { path: "audio.fxPresetNotes", requiredBy: "none", default: {}, readBy: "console/server/script-marks.ts (the editor's marks legend: the hover on each preset name — spec 2026-12-26 §5.2). One plain sentence per preset name; the tts-script prompt never reads it" },
+  { path: "audio.fxPresetNotes", requiredBy: "none", default: {}, readBy: "console/server/script-marks.ts (the editor's marks legend: the hover on each preset name — spec 2026-12-26 §5.2). One plain sentence per preset name; the tts-script prompt never reads it. A value that is not a non-empty string is dropped with a warning in `ShowConfig.warnings`, never a refusal (spec §5.2, 2026-12-27)." },
   { path: "audio.qcRerenderCreditCap", requiredBy: "none", default: 1000, readBy: "scripts/pace-qc.py:67, scripts/truncation-qc.py:171 (default=1000 — the most credits the two QC scripts together may spend re-rendering one elevenlabs episode's takes, at 0.5 credits per character; qwen3 re-rolls are free and not capped)" },
   { path: "audio.voiceRegistry", requiredBy: "scripts", default: "Canon/voice-registry.md", readBy: "engine/src/pipelines/episode.ts:77 (defaulted to <canonDir>/voice-registry.md); scripts/validate-manifest.py:74 (sc.path, no default)" },
   { path: "visual.refs", requiredBy: "none", default: "Canon/refs.json", readBy: "retired by Plan L1 (2026-10-31): the cast index replaced it; read by nothing. The row stays because tools/src/init/config.ts:114 still writes the key into a new show's config and tools/test/config.test.ts:51 asks for a row behind every key init writes; retiring both is Plan L2's. An instance whose config still carries the key is not refused for it — no loader validates it and no reader opens the file" },
@@ -185,15 +191,25 @@ function fxPresets(audio: Record<string, unknown> | undefined): Record<string, s
 /** The sibling of `audio.fxPresets` (spec 2026-12-26 §5.2): preset name → one plain sentence of
  *  what the preset is in the show. Only the script editor's marks legend reads the table, as the
  *  hover on each preset name; the tts-script prompt never renders it. `{}` when the audio group or
- *  the key is absent, so the console may read `cfg.audio.fxPresetNotes` without a guard. Refused by
- *  name unless it is an object whose every value is a non-empty string. */
-function fxPresetNotes(audio: Record<string, unknown> | undefined): Record<string, string> {
+ *  the key is absent, so the console may read `cfg.audio.fxPresetNotes` without a guard.
+ *  The table is never refused (spec §5.2, amended 2026-12-27): a table that is not an object is
+ *  dropped whole, and a value that is not a non-empty string is dropped alone, each with one
+ *  sentence pushed onto `warnings`; the good notes are kept. This differs from `fxPresets`, which
+ *  is refused by name, because a bad filter chain would change an episode's audio while a bad note
+ *  costs only a tooltip. A note for a name `fxPresets` does not carry is kept without a warning. */
+function fxPresetNotes(audio: Record<string, unknown> | undefined, warnings: string[]): Record<string, string> {
   const table = audio?.["fxPresetNotes"];
   if (table === undefined) return {};
-  if (!isRecord(table)) throw new ShowConfigError(`${SHOW_CONFIG_FILE}: audio.fxPresetNotes must be an object of preset name → one-sentence description`);
+  if (!isRecord(table)) {
+    warnings.push(`${SHOW_CONFIG_FILE}: audio.fxPresetNotes was ignored: it must be an object of preset name → one-sentence description`);
+    return {};
+  }
   const out: Record<string, string> = {};
   for (const [name, note] of Object.entries(table)) {
-    if (typeof note !== "string" || note === "") throw new ShowConfigError(`${SHOW_CONFIG_FILE}: audio.fxPresetNotes.${name} must be a non-empty string (one sentence describing the preset)`);
+    if (typeof note !== "string" || note === "") {
+      warnings.push(`${SHOW_CONFIG_FILE}: audio.fxPresetNotes.${name} was ignored: it must be a non-empty string (one sentence describing the preset)`);
+      continue;
+    }
     out[name] = note;
   }
   return out;
@@ -289,11 +305,13 @@ export async function loadShowConfig(showRoot: string): Promise<ShowConfig> {
     const v = optStr(parsed, key, "");
     if (v !== undefined) cfg[key] = v;
   }
-  cfg.audio = { ...(audio ?? {}), fxPresets: fxPresets(audio), fxPresetNotes: fxPresetNotes(audio) };
+  const warnings: string[] = [];
+  cfg.audio = { ...(audio ?? {}), fxPresets: fxPresets(audio), fxPresetNotes: fxPresetNotes(audio, warnings) };
   for (const key of ["cast", "visual", "video", "publish"] as const) {
     const v = optRec(parsed, key);
     if (v !== undefined) cfg[key] = v;
   }
+  cfg.warnings = warnings;
   return cfg;
 }
 

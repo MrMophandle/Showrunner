@@ -48,6 +48,16 @@ describe("the worker", () => {
     expect(await readFile(path.join(root, "Production/s02e01/runs/20261002T100000Z-ab12.worker.log"), "utf8")).toMatch(/waiting at outline-gate/);
   });
 
+  it("writes the loader's warnings to the worker log once it holds the lock", async () => {
+    const { root, w } = await show();
+    const cfg = JSON.parse(await readFile(path.join(root, "showrunner.json"), "utf8")) as Record<string, unknown>;
+    await w("showrunner.json", JSON.stringify({ ...cfg, audio: { fxPresetNotes: { COMMS: "" } } }));
+    const r = await runOnce(opts(root), { executors: fakes, renderGateMessage: async () => "m" });
+    expect(r.status).toBe("waiting");
+    const workerLog = await readFile(path.join(root, "Production/s02e01/runs/20261002T100000Z-ab12.worker.log"), "utf8");
+    expect(workerLog).toContain("showrunner.json: audio.fxPresetNotes.COMMS was ignored: it must be a non-empty string (one sentence describing the preset)");
+  });
+
   it("refuses to run while a live lock exists, and retakes a stale one", async () => {
     const { root, w } = await show();
     const lp = lockPath(root, "s02e01", "20261002T100000Z-ab12");

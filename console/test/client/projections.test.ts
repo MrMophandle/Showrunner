@@ -799,6 +799,7 @@ describe("scriptMarkLegend", () => {
     speakers: [{ tag: "WARDEN", name: "The Warden", main: true }, { tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }, { tag: "MAEVE", name: "Maeve", main: false }],
     presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" }, { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" }],
     pauseRange: [0.2, 3.5],
+    notices: [],
   };
   const texts = (m: ScriptMarks) => scriptMarkLegend(m).examples.map((e) => e.text);
   it("composes the examples with their hovers from the main cast and the first preset", () => {

@@ -542,6 +542,7 @@ select { min-height: var(--tap); }
    each row's label held to one width so the marks line up under each other. */
 .marks-legend { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.9rem; margin: 0; }
 .marks-legend summary { cursor: pointer; color: var(--text-dim); }
+.marks-legend > p { margin: 0.3rem 0 0; }
 .marks-row { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: baseline; }
 .marks-row > .quiet:first-child { min-width: 5rem; }
 .editor-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; min-height: 0; flex: 1; }
