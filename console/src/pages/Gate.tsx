@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { GateArtifact, GateView, ScriptCheck, ScriptFinding } from "../../shared/types.js";
 import { ApiError, editHref, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey, useTextApi } from "../api.js";
-import { composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
+import { NO_PRESETS_LINE, composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
 import { AudioSeek } from "../components/AudioSeek.js";
 import { AutoTextarea } from "../components/AutoTextarea.js";
 import { ContactSheet } from "../components/ContactSheet.js";
@@ -168,8 +168,11 @@ function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
             </>
           ) : (
             <>
-              <span>The script names preset {f.preset}, which is not in audio.fxPresets.</span>
-              <span className="quiet">Presets: {f.presets.join(", ")}</span>
+              {/* An over mark with nothing after `over` carries `preset: ""` and names no preset. */}
+              <span>{f.preset === ""
+                ? `The script's over mark on [${f.tag}] names no preset.`
+                : `The script names preset ${f.preset}, which is not in audio.fxPresets.`}</span>
+              <span className="quiet">Presets: {f.presets.length === 0 ? NO_PRESETS_LINE : f.presets.join(", ")}</span>
               {typo}
             </>
           )}
@@ -257,8 +260,9 @@ export function Gate() {
     if (message.type === "run") setChanged(true);
     else {
       setFileVersions((versions) => ({ ...versions, [message.path]: message.hash }));
-      // A saved script may have fixed a typo or introduced one: the check is asked again.
-      if (isScriptGate && message.path.endsWith("script.md")) check.refetch();
+      // A saved script may have fixed a typo or introduced one, and a saved outline may carry a
+      // cast line an "Add" from another tab wrote: either way the check is asked again.
+      if (isScriptGate && (message.path.endsWith("script.md") || message.path.endsWith("outline.md"))) check.refetch();
     }
   });
 
@@ -296,8 +300,10 @@ export function Gate() {
     const view = gate.data;
     if (view === null) return;
     // Approval with findings standing is allowed — the operator may know better — but it is asked
-    // once, because each finding is a run that fails later at the manifest step.
-    const standing = check.data?.findings.length ?? 0;
+    // once, because each finding is a run that fails later at the manifest step. The check's last
+    // answer outlives a reload onto another gate (a null path keeps the old data), so it counts only
+    // while the gate on the page is the script gate.
+    const standing = isScriptGate ? (check.data?.findings.length ?? 0) : 0;
     if (approved && standing > 0) {
       const what = standing === 1 ? "1 unknown speaker or preset" : `${standing} unknown speakers or presets`;
       if (!window.confirm(`The script still names ${what}. Approve anyway?`)) return;

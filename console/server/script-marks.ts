@@ -93,7 +93,10 @@ function orderedSpeakers(index: CastIndex, audio: Record<string, unknown>): Scri
  *  manifest step. */
 
 const MARK = /^\[([^\]]+)\]/;
-const OVER = /\s+over\s+/i;
+/** ` over ` between the tag and the preset, or a trailing ` over` with nothing after it: the
+ *  second is an over mark that names no preset (`[VALE over]`), reported as a preset finding
+ *  rather than as a speaker called "VALE over". */
+const OVER = /\s+over(?:\s+|$)/i;
 const NOT_A_SPEAKER = /^(BEAT|PAUSE\b.*)$/i;
 
 /** The marks a script carries: one per paragraph that opens with a bracket tag that is not BEAT or PAUSE. */
@@ -111,22 +114,28 @@ export function scriptTags(script: string): { tag: string; preset?: string; line
     if (NOT_A_SPEAKER.test(inside)) return;
     const [tag, preset] = inside.split(OVER, 2).map((part) => part.trim());
     if (tag === undefined || tag === "") return;
-    out.push(preset === undefined || preset === "" ? { tag, line: i + 1 } : { tag, preset, line: i + 1 });
+    // An over mark with no preset keeps `preset: ""`, so the check can name it; no over is no preset.
+    out.push(preset === undefined ? { tag, line: i + 1 } : { tag, preset, line: i + 1 });
   });
   return out;
 }
 
-/** A speaker is known when the cast index resolves the tag (the same `castKey` the manifest step
+/** **An index that cannot be read (`undefined`) answers no findings at all** (spec §5.7), neither
+ *  speakers nor presets: treating it as knowing nobody would flag every recurring character, and
+ *  `refs-ready` stops the run on the bad index anyway.
+ *
+ *  A speaker is known when the cast index resolves the tag (the same `castKey` the manifest step
  *  uses) or the outline's `## Cast` lists it: that section is what the downstream cast guard reads,
  *  so a name added there from this gate is declared for the episode and must stop being asked
  *  about. A preset is known when some `audio.fxPresets` key equals it ignoring case. One speaker
  *  finding and one preset finding at most per mark, speaker first. */
 export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: string[], presets: Record<string, string>): ScriptFinding[] {
+  if (index === undefined) return [];
   const outlineSlugs = new Set(outlineCast.map(slugName));
   const table = Object.keys(presets);
   const findings: ScriptFinding[] = [];
   for (const mark of scriptTags(script)) {
-    const known = (index !== undefined && castKey(index, mark.tag) !== undefined) || outlineSlugs.has(slugName(mark.tag));
+    const known = castKey(index, mark.tag) !== undefined || outlineSlugs.has(slugName(mark.tag));
     if (!known) findings.push({ kind: "speaker", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
     if (mark.preset !== undefined && !table.some((k) => k.toLowerCase() === mark.preset!.toLowerCase())) {
       findings.push({ kind: "preset", preset: mark.preset, tag: mark.tag, line: mark.line, presets: table });
@@ -158,8 +167,10 @@ export function tagToName(tag: string): string {
   return tag.trim().split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
 }
 
-/** Empty unless the run's open gate is the script gate; an unreadable script is no findings, an
- *  unreadable outline is no outline cast, and an absent or unreadable cast index knows nobody. */
+/** Empty unless the run's open gate is the script gate. An unreadable script is no findings, an
+ *  unreadable outline is no outline cast, and a cast index that is absent, unreadable or malformed
+ *  is no findings at all (spec §5.7): the index is parsed but not shape-checked, so a malformed
+ *  entry can throw inside `castKey`, and that throw is caught here as well. */
 export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: string, runId: string): Promise<ScriptCheck> {
   const gate = await gateView(ctx, store, episodeId, runId);
   if (gate === undefined || gate.stepId !== "script-gate") return { findings: [] };
@@ -175,5 +186,5 @@ export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: 
   if (typeof table === "object" && table !== null) {
     for (const [k, v] of Object.entries(table as Record<string, unknown>)) if (typeof v === "string") presets[k] = v;
   }
-  return { findings: scriptFindings(script, index, outlineCast, presets) };
+  try { return { findings: scriptFindings(script, index, outlineCast, presets) }; } catch { return { findings: [] }; }
 }

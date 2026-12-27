@@ -100,6 +100,21 @@ describe("scriptTags", () => {
     const script = '## SCENE ONE\n\n[VALE] "Late again."\n\nHe waited. [BEAT] Nothing.\n\n[PAUSE 2.0]\n\n[Dock Hand Pim over comms] "Tide is turning."\n';
     expect(scriptTags(script)).toEqual([{ tag: "VALE", line: 3 }, { tag: "Dock Hand Pim", preset: "comms", line: 9 }]);
   });
+  it("reads an over with no preset as the bare tag and an empty preset, never as a speaker named 'VALE over'", () => {
+    expect(scriptTags('[VALE over ] "x"\n')).toEqual([{ tag: "VALE", preset: "", line: 1 }]);
+    expect(scriptTags('[VALE over] "x"\n')).toEqual([{ tag: "VALE", preset: "", line: 1 }]);
+    expect(scriptTags('[VALE OVER] "x"\n')).toEqual([{ tag: "VALE", preset: "", line: 1 }]);
+  });
+  it("does not read 'over' inside a name as the over mark", () => {
+    expect(scriptTags('[ROVER] "x"\n')).toEqual([{ tag: "ROVER", line: 1 }]);
+    expect(scriptTags('[OVERSEER] "x"\n')).toEqual([{ tag: "OVERSEER", line: 1 }]);
+  });
+  it("reads no mark from a paragraph whose first character is not a bracket, even when its first line carries one", () => {
+    // Reviewer's Minor 9 (2026-12-26) was considered and ruled: a paragraph opens a mark only when
+    // it begins with `[`; any bracket at a paragraph start is a tag and is tested against the index.
+    expect(scriptTags("He said [BEAT] nothing.\n")).toEqual([]);
+    expect(scriptTags('He turned. [VALE] "x"\n')).toEqual([]);
+  });
 });
 describe("scriptFindings", () => {
   const index = { version: 1, cast: { vale: { name: "Vale", kind: "human", speaks: true }, "the-warden": { name: "The Warden", kind: "human", speaks: true } } };
@@ -120,8 +135,16 @@ describe("scriptFindings", () => {
   it("flags both halves of one mark when both are unknown", () => {
     expect(scriptFindings('[JOHNNY over BOMMS] "x"\n', index, [], presets).map((f) => f.kind)).toEqual(["speaker", "preset"]);
   });
-  it("treats a missing index as knowing nobody", () => {
-    expect(scriptFindings('[VALE] "x"\n', undefined, [], presets)).toEqual([{ kind: "speaker", tag: "VALE", name: "Vale", line: 1 }]);
+  it("answers no findings at all when the cast index cannot be read", () => {
+    // Spec §5.7: an unreadable index is no findings, not "the index knows nobody" — which would flag
+    // every recurring LOCKED character. `refs-ready` stops the run on the bad index anyway.
+    expect(scriptFindings('[VALE] "x"\n\n[JOHNNY over BOMMS] "y"\n', undefined, [], presets)).toEqual([]);
+  });
+  it("reports an over with no preset as a preset finding listing the table, and never as a speaker", () => {
+    expect(scriptFindings('[VALE over ] "x"\n\n[VALE over] "y"\n', index, [], presets)).toEqual([
+      { kind: "preset", preset: "", tag: "VALE", line: 1, presets: ["COMMS", "HALL"] },
+      { kind: "preset", preset: "", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] },
+    ]);
   });
 });
 describe("withCastLine", () => {
@@ -145,9 +168,10 @@ describe("GET /script-check and POST /cast-line", () => {
   const OUTLINE = "Episodes/s02e01/outline.md";
   const STARTED: SeedEvent = { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } };
   const gateOpen = (stepId: string): SeedEvent => ({ stepId, kind: "gate_opened", payload: { attempt: 1, message: `Approve ${stepId}.` } });
-  async function atScriptGate(script: string, opts: { outline?: string; events?: SeedEvent[] } = {}) {
+  async function atScriptGate(script: string, opts: { outline?: string; events?: SeedEvent[]; rawIndex?: string; noIndex?: boolean } = {}) {
     const root = await makeShow();
-    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: CAST }));
+    await writeIn(root, "Canon/cast.json", opts.rawIndex ?? JSON.stringify({ version: 1, cast: CAST }));
+    if (opts.noIndex) await rm(path.join(root, "Canon/cast.json"));
     await writeIn(root, "showrunner.json", JSON.stringify({
       showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
       models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
@@ -175,6 +199,13 @@ describe("GET /script-check and POST /cast-line", () => {
       { kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 },
       { kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] },
     ]);
+  });
+  it("answers no findings at all when the cast index cannot be read: not JSON, deleted, or carrying a malformed entry", async () => {
+    const script = '[VALE] "x"\n\n[JOHNNY over BOMMS] "y"\n';
+    expect(await findings((await atScriptGate(script, { rawIndex: "not json" })).app)).toEqual([]);
+    expect(await findings((await atScriptGate(script, { noIndex: true })).app)).toEqual([]);
+    const malformed = JSON.stringify({ version: 1, cast: { ...CAST, broken: null } });
+    expect(await findings((await atScriptGate(script, { rawIndex: malformed })).app)).toEqual([]);
   });
   it("answers an empty list when the open gate is not the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });

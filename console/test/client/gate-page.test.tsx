@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { GateView, ScriptFinding } from "../../shared/types.js";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
 import { Gate } from "../../src/pages/Gate.js";
+import { NO_PRESETS_LINE } from "../../src/projections.js";
 
 /** The Gate page's order, rendered (Ryan's ruling, 2026-10-15, at the s02e01 script gate).
  *
@@ -614,6 +615,43 @@ describe("the script-gate check", () => {
     expect(screen.getByText("Presets: COMMS, HALL")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
     expect(screen.getByRole("link", { name: "It's a typo — open the editor" })).toHaveAttribute("href", EDIT_HREF);
+  });
+  it("names no preset for an over mark that names none, followed by the table", async () => {
+    findings = [{ kind: "preset", preset: "", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] }];
+    mount(gateView());
+    expect(await screen.findByText("The script's over mark on [VALE] names no preset.")).toBeInTheDocument();
+    expect(screen.getByText("Presets: COMMS, HALL")).toBeInTheDocument();
+  });
+  it("says the table is empty, in the legend's own words, when the show defines no presets", async () => {
+    findings = [{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: [] }];
+    mount(gateView());
+    await screen.findByText(/The script names preset BOMMS/);
+    expect(screen.getByText(`Presets: ${NO_PRESETS_LINE}`)).toBeInTheDocument();
+  });
+  it("refetches the check when the outline is saved, as an Add from another tab does", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    mount(gateView());
+    await screen.findByText(/\[JOHNNY\]/);
+    findings = [];
+    deliver({ type: "file", show: "harbor", episodeId: "s02e01", runId: RUN_ID, path: "Episodes/s02e01/outline.md", hash: "e".repeat(64) });
+    await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+  });
+  it("does not ask from stale findings once a reload has moved the page off the script gate", async () => {
+    // The check's last answer survives a path that turns null, so the confirm must count findings
+    // only while the gate on the page is the script gate.
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const view = gateView();
+    const { fetchMock } = mount(view);
+    await screen.findByText(/\[JOHNNY\]/);
+    deliver({ type: "run", show: "harbor", episodeId: "s02e01", runId: RUN_ID, offset: 1 });
+    view.stepId = "outline-gate";   // what the /gate stub answers from here on
+    fireEvent.click(await screen.findByRole("button", { name: "reload the gate" }));
+    await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    await waitFor(() => expect(postsTo(fetchMock, "/gate")).toHaveLength(1));
+    expect(postsTo(fetchMock, "/gate")[0]).toMatchObject({ stepId: "outline-gate", approved: true });
+    expect(confirm).not.toHaveBeenCalled();
   });
   it("refetches the check when the script is saved", async () => {
     findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];

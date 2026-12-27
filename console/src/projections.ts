@@ -932,6 +932,11 @@ export function goBackReady(input: { to: string; notes: string; preview: GoBackP
   return { ok: true };
 }
 
+/** The sentence shown in place of a preset list when the show's `audio.fxPresets` is empty. One
+ *  constant, because two surfaces print it — the script editor's marks legend and the script
+ *  gate's preset finding — and they must not drift apart. */
+export const NO_PRESETS_LINE = "none defined — add one to audio.fxPresets in showrunner.json";
+
 /** The script editor's marks legend, composed from the show's own `ScriptMarks` (spec §5.6). */
 export interface ScriptMarkLegend {
   /** The example marks, in order: a plain tag, an `over` tag (absent when there are no presets), `[BEAT]`, `[PAUSE 2.0]`. */
@@ -969,6 +974,6 @@ export function scriptMarkLegend(marks: ScriptMarks): ScriptMarkLegend {
     speakers: marks.speakers.map((s) => `[${s.tag}]`),
     presets: marks.presets.map((p) => ({ label: p.name, title: p.chain })),
     pauseLine: `pause ${marks.pauseRange[0]}–${marks.pauseRange[1]} s`,
-    noPresetsLine: "none defined — add one to audio.fxPresets in showrunner.json",
+    noPresetsLine: NO_PRESETS_LINE,
   };
 }
