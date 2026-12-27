@@ -526,7 +526,9 @@ export interface FileWritten { path: string; hash: string; bytes: number }
  *  then the rest by tag. The narrator is never listed: untagged means narrator. */
 export interface ScriptMarks {
   speakers: { tag: string; name: string; main: boolean }[];
-  presets: { name: string; chain: string }[];
+  /** `about` is the preset's note from `audio.fxPresetNotes` (spec §5.2), present only when the
+   *  show has a non-empty note for that preset — never an empty string, never a key holding `undefined`. */
+  presets: { name: string; chain: string; about?: string }[];
   pauseRange: [number, number];
 }
 

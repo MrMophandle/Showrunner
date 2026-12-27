@@ -57,12 +57,22 @@ export async function scriptMarks(ctx: ShowContext): Promise<ScriptMarks> {
   };
 }
 
+/** The presets in `audio.fxPresets` order, each with its note from `audio.fxPresetNotes` as `about`
+ *  (spec §5.2, §5.6). The notes table is read loosely: an older config object without the key, or a
+ *  note that is not a non-empty string, leaves `about` absent rather than empty. A note for a name
+ *  that `audio.fxPresets` does not define is ignored, because the legend lists the presets alone. */
 function presets(audio: Record<string, unknown>): ScriptMarks["presets"] {
   const table = audio["fxPresets"];
   if (typeof table !== "object" || table === null) return [];
+  const rawNotes = audio["fxPresetNotes"];
+  const notes = typeof rawNotes === "object" && rawNotes !== null ? rawNotes as Record<string, unknown> : {};
   return Object.entries(table as Record<string, unknown>)
     .filter((e): e is [string, string] => typeof e[1] === "string")
-    .map(([name, chain]) => ({ name, chain }));
+    .map(([name, chain]) => {
+      const note = Object.hasOwn(notes, name) ? notes[name] : undefined;
+      const about = typeof note === "string" && note !== "" ? note : undefined;
+      return { name, chain, ...(about !== undefined ? { about } : {}) };
+    });
 }
 
 function pauseRange(audio: Record<string, unknown>): [number, number] {

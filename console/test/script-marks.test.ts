@@ -29,6 +29,7 @@ const AUDIO = {
   narratorSpeakerKey: "narrator",
   authoredPauseRangeSeconds: [0.2, 3.5],
   fxPresets: { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
+  fxPresetNotes: { COMMS: "a radio link, ship to ship or ship to dock" },
 };
 
 /** The `showrunner.json` the fixtures write, without its audio block: a test that rewrites the
@@ -70,11 +71,25 @@ describe("GET /script-marks", () => {
       { tag: "VALE", name: "Vale", main: true },
       { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false },
     ]);
+    // HALL has no note, so HALL carries no `about` key at all (spec §5.6) and `toEqual` stays exact.
     expect(body.presets).toEqual([
+      { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" },
+      { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
+    ]);
+    expect("about" in body.presets[1]!).toBe(false);
+    expect(body.pauseRange).toEqual([0.2, 3.5]);
+  });
+  it("answers no `about` for an older config without audio.fxPresetNotes, and ignores a note for a preset the table does not define", async () => {
+    const { fxPresetNotes: _notes, ...older } = AUDIO;
+    expect((await marks(await marksShow({ cast: CAST, audio: older }))).presets).toEqual([
       { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" },
       { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" },
     ]);
-    expect(body.pauseRange).toEqual([0.2, 3.5]);
+    const stray = { ...AUDIO, fxPresetNotes: { DOCK: "a dockside speaker", HALL: "a big empty volume" } };
+    expect((await marks(await marksShow({ cast: CAST, audio: stray }))).presets).toEqual([
+      { name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" },
+      { name: "HALL", chain: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000", about: "a big empty volume" },
+    ]);
   });
   it("skips a main-cast name the index does not carry, lists only LOCKED speaking voices, and never lists the narrator", async () => {
     const body = await marks(await marksShow({ cast: CAST, audio: AUDIO }));
