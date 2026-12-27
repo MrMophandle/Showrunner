@@ -80,6 +80,12 @@ describe("GET /script-marks", () => {
     expect((await marks(await marksShow({ rawIndex: "not json", audio: AUDIO }))).speakers).toEqual([]);
     expect((await marks(await marksShow({ noIndex: true, audio: AUDIO }))).speakers).toEqual([]);
   });
+  it("answers an empty speaker list, still 200, when the cast map carries a malformed entry", async () => {
+    const body = await marks(await marksShow({ cast: { ...CAST, broken: null }, audio: AUDIO }));
+    expect(body.speakers).toEqual([]);
+    expect(body.presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
+    expect(body.pauseRange).toEqual([0.2, 3.5]);
+  });
   it("defaults pauseRange to [0.2, 3.5] and presets to [] when the config has no audio block", async () => {
     const body = await marks(await marksShow({ cast: CAST }));
     expect(body.pauseRange).toEqual([0.2, 3.5]);

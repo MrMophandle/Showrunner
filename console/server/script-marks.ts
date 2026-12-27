@@ -48,10 +48,19 @@ function pauseRange(audio: Record<string, unknown>): [number, number] {
   return [...DEFAULT_PAUSE_RANGE];
 }
 
+/** The whole speaker computation sits inside one try: the index is parsed but not shape-checked,
+ *  so a malformed entry (a `null` in the cast map) can throw in `castKey` or `voiceReady` as well
+ *  as in the load. Any throw is `[]`, so the route never answers non-200 for a readable show. */
 async function speakers(ctx: ShowContext, audio: Record<string, unknown>): Promise<ScriptMarks["speakers"]> {
-  let index: CastIndex | undefined;
-  try { index = await loadCastIndex(ctx.showRoot, ctx.show); } catch { return []; }
-  if (index === undefined) return [];
+  try {
+    const index = await loadCastIndex(ctx.showRoot, ctx.show);
+    return index === undefined ? [] : orderedSpeakers(index, audio);
+  } catch {
+    return [];
+  }
+}
+
+function orderedSpeakers(index: CastIndex, audio: Record<string, unknown>): ScriptMarks["speakers"] {
   const cast = index.cast;
   const narratorKey = typeof audio["narratorSpeakerKey"] === "string" ? audio["narratorSpeakerKey"] : "narrator";
   const eligible = (key: string): boolean => {
