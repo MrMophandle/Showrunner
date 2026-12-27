@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
 import { Edit } from "../../src/pages/Edit.js";
@@ -36,7 +36,6 @@ afterEach(cleanup);
 afterEach(() => { vi.restoreAllMocks(); });
 
 const FILE_URL = "/api/shows/harbor/episodes/s02e01/runs/r1/files/Episodes/s02e01/script.md";
-const EDIT_HREF = "/shows/harbor/episodes/s02e01/runs/r1/edit/Episodes/s02e01/script.md";
 const TEXT = "## COLD OPEN\n\nVale checked the tide table twice.\n";
 const HASH = "a".repeat(64);
 const NEW_HASH = "b".repeat(64);
@@ -72,16 +71,31 @@ function fileNotice(hash: string, path = "Episodes/s02e01/script.md") {
   return { type: "file", show: "harbor", episodeId: "s02e01", runId: "r1", path, hash };
 }
 
-/** The network: the file read, and a POST that answers as `onPost` says. */
-function stubFetch(onPost: (body: unknown) => Response): ReturnType<typeof vi.fn> {
+/** Where a `GET` of any of this run's files is answered with the `FileRead` for `disk`, so a test
+ *  can mount the editor on a file other than the script. */
+const FILES_PREFIX = "/api/shows/harbor/episodes/s02e01/runs/r1/files/";
+const MARKS_URL = "/api/shows/harbor/script-marks";
+/** What the marks route answers by default: one main-cast speaker, one other, one preset. */
+const MARKS = {
+  speakers: [{ tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }],
+  presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000" }],
+  pauseRange: [0.2, 3.5],
+};
+
+/** The network: the file read, the marks the legend is built from, and a POST that answers as
+ *  `onPost` says. `onMarks` replaces the marks answer for a test that needs the route to fail. */
+function stubFetch(onPost: (body: unknown) => Response, onMarks: () => Response = () => new Response(JSON.stringify(MARKS), { status: 200 })): ReturnType<typeof vi.fn> {
   disk.text = TEXT;
   disk.hash = HASH;
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
-    if (url === FILE_URL && (init?.method ?? "GET") === "GET") {
-      return new Response(JSON.stringify({ path: "Episodes/s02e01/script.md", text: disk.text, hash: disk.hash }), { status: 200 });
+    const method = init?.method ?? "GET";
+    if (url.startsWith(FILES_PREFIX) && method === "GET") {
+      const path = decodeURIComponent(url.slice(FILES_PREFIX.length));
+      return new Response(JSON.stringify({ path, text: disk.text, hash: disk.hash }), { status: 200 });
     }
-    if (url === FILE_URL && init?.method === "POST") return onPost(JSON.parse(String(init.body)));
+    if (url === FILE_URL && method === "POST") return onPost(JSON.parse(String(init?.body)));
+    if (url === MARKS_URL && method === "GET") return onMarks();
     return new Response(JSON.stringify({ error: `no stub for ${url}` }), { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -91,13 +105,19 @@ function stubFetch(onPost: (body: unknown) => Response): ReturnType<typeof vi.fn
 
 /** The page at its own route, with the show's writability as the layout would have resolved it. */
 function mount(canAct = true) {
+  return mountAt("Episodes/s02e01/script.md", canAct);
+}
+
+/** The page at the edit route for any show-relative file of this run — `mount` is this on the
+ *  script. */
+function mountAt(showRelative: string, canAct = true) {
   const data: ConsoleData = {
     show: null, showError: null, canAct, readOnly: !canAct,
     rows: null, rowsError: null, rowsLoading: false, refetchRows: () => {},
   };
   return render(
     <ConsoleContext.Provider value={data}>
-      <MemoryRouter initialEntries={[EDIT_HREF]}>
+      <MemoryRouter initialEntries={[`/shows/harbor/episodes/s02e01/runs/r1/edit/${showRelative}`]}>
         <Routes>
           <Route path="/shows/:show/episodes/:id/runs/:run/edit/*" element={<Edit />} />
           <Route path="/shows/:show/episodes/:id/runs/:run/gate" element={<p>{GATE_MARK}</p>} />
@@ -238,5 +258,38 @@ describe("the editor page", () => {
 
     expect(confirm).not.toHaveBeenCalled();
     await waitFor(() => { expect(screen.getByText(GATE_MARK)).toBeInTheDocument(); });
+  });
+});
+
+/** The marks legend (spec §5.6): the show's own speaker tags, fx presets and pause range, shown
+ *  above the box on a `script.md` and nowhere else, and never in the way of the editor. */
+describe("the editor page's marks legend", () => {
+  it("shows the marks legend on a script, with the show's own tags and presets", async () => {
+    stubFetch(() => new Response("{}", { status: 200 }));
+    mount();
+    const legend = await screen.findByRole("group", { name: "Marks" });
+    expect(within(legend).getByText('[VALE over COMMS] "…"')).toBeInTheDocument();
+    expect(within(legend).getByText("[DOCK HAND PIM]")).toBeInTheDocument();
+    expect(within(legend).getByTitle("highpass=f=400,lowpass=f=3000")).toHaveTextContent("COMMS");
+    expect(within(legend).getByText("untagged = narrator")).toBeInTheDocument();
+    expect(legend).toHaveAttribute("open");
+  });
+
+  it("shows no legend on the outline, and never asks for the marks", async () => {
+    const fetchMock = stubFetch(() => new Response("{}", { status: 200 }));
+    mountAt("Episodes/s02e01/outline.md");
+    // `findByDisplayValue` collapses the text's newlines before matching, so the box is found by
+    // its label and its value asserted whole.
+    expect(await screen.findByRole("textbox", { name: /outline\.md/i })).toHaveValue(TEXT);
+    expect(screen.queryByRole("group", { name: "Marks" })).toBeNull();
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).not.toContain(MARKS_URL);
+  });
+
+  it("still opens the editor when the marks route fails", async () => {
+    const fetchMock = stubFetch(() => new Response("{}", { status: 200 }), () => new Response("{}", { status: 500 }));
+    mount();
+    expect(await screen.findByRole("textbox", { name: /script\.md/i })).toHaveValue(TEXT);
+    await waitFor(() => { expect(fetchMock.mock.calls.map((c) => String(c[0]))).toContain(MARKS_URL); });
+    expect(screen.queryByRole("group", { name: "Marks" })).toBeNull();
   });
 });
