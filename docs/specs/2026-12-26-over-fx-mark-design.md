@@ -78,6 +78,8 @@ Initial table for Dead Light, ruled by Ryan on 2026-12-26 ("include ALL of those
 
 The legend (§5.6) lists every preset in the table in this order, so all seven appear on the editor page from the first run. The template show (`tools/templates/`) ships the same seven chains under the same names, since none of them names the show.
 
+**A sibling table holds the descriptions: `audio.fxPresetNotes`** (ruled by Ryan 2026-12-26, later: "sibling table is fine"). An object mapping a preset name to one plain sentence of what the preset is in the show — the right-hand column of the table above, for Dead Light. Optional, default `{}`, each value a non-empty string, refused at config load by name (`audio.fxPresetNotes.<NAME>`) like `fxPresets` is; registered in the row table with `requiredBy: "none"`. **Only the editor's legend reads the notes** (§5.6, the hover on each preset name): the tts-script prompt still renders `{{show.audio.fxPresets}}` alone, so the agent's contract is unchanged. A preset with no note hovers its filter chain only. The alternative — each preset as `{ chain, about }` — was set aside because the loader, the prompt's rule, the template show and the canon subsection would all change for a tooltip. The template show ships a note for each of its seven presets; Dead Light's notes are a show-side edit after the branch merges.
+
 ### 5.3 What the tts-script prompt does with it
 
 Added to the AUTHORING MARKS section, in the show's `prompts/tts-script.md` (Dead Light names) and in `tools/templates/prompts/tts-script.md` (Harbor Lights names), both saying the same thing:
@@ -101,21 +103,32 @@ Added to the AUTHORING MARKS section, in the show's `prompts/tts-script.md` (Dea
 
 ```
 Marks   [TRENT] "…"   [SARN over COMMS] "…"   [BEAT]   [PAUSE 2.0]  (pause 0.2–3.5 s)
-Speakers   [NARRATOR is untagged]  [SARN]  [SABLE]  [TRENT]  [OPHA]  [CRICKET]  [REMO]  [MUTE]  [ILVAREN]  [CORLIN ASHE] …
-Presets   COMMS
+Speakers   untagged = narrator   [SARN]  [SABLE]  [TRENT]   any voiced cast name, in caps
+Presets   COMMS  SUIT  PA  BULKHEAD  HALL  LOG  BREAKING
 ```
 
+(Until 2026-12-26 later, the Speakers row listed every voiced speaker; Ryan: "I don't need a list of all the characters...just 2 or 3 examples." The row now shows three.)
+
 - The two example speaker tags are real: the first two names of the show's main cast after the narrator, so the examples read as the show's own. The preset in the example is the first preset in the table; with an empty table the second example is omitted and the Presets line reads "none defined — add one to audio.fxPresets in showrunner.json".
-- Speakers are every cast entry that speaks and carries a voice with a `voice_id`, main cast first in config order, then the rest alphabetically. A tag is the entry's display name in caps, which is what the attribution law and the tts-script agent match on. The narrator's reminder is the first item because "untagged means narrator" is the rule most often forgotten.
-- Each preset shows its name; its filter chain is in the `title` tooltip so the line stays short.
+- The route still answers every cast entry that speaks and carries a LOCKED voice, main cast first in config order, then the rest by tag; **the Speakers row shows at most three of them** — the first three of that list — followed by the quiet words "any voiced cast name, in caps", because the rule matters more than the roster. A tag is the entry's display name in caps, which is what the attribution law and the tts-script agent match on. The narrator's reminder is the first item because "untagged means narrator" is the rule most often forgotten.
+- Each preset shows its name; the hover carries its note from `audio.fxPresetNotes` (§5.2) on the first line and its filter chain on the second, or the chain alone when the show has no note for it.
+- **Every item in the block has a hover (`title`)** that says what the mark does (ruled by Ryan 2026-12-26, later: "hover over [BEAT] and it says how long the [BEAT] pause lasts...hover over COMMS and get a description of the preset"). The texts, with `Vale` standing for the example's speaker and the numbers taken from the show's pause range:
+  - `[VALE] "…"` — `the quoted words in Vale's voice; unquoted words stay the narrator's`
+  - `[VALE over COMMS] "…"` — `Vale's voice through the COMMS preset, quoted words only; nothing carries to the next paragraph`
+  - `[BEAT]` — `a 0.8 s pause; the segment splits here` (0.8 s is the attribution law's number, the same in the template canon and in Dead Light's; a show that ever changes it needs a config key, not planned)
+  - `[PAUSE 2.0]` — `a pause of exactly n seconds, 0.2 to 3.5; the segment splits here`
+  - `untagged = narrator` — `a paragraph with no tag is read in the narrator's voice`
+  - a speaker tag — the entry's display name (`The Warden`)
+  - a preset — the note, a line break, the chain; or the chain alone
+  - With no speakers at all the examples use `NAME` and the hover says `the speaker` in place of the name.
 - The block appears only when the edited file's show-relative path ends in `script.md`. The outline, the image sheet and the canon ledger carry no marks and get no block.
 - The block is a `<details open>` so it can be folded; it never scrolls with the text box.
 
-**Where the data comes from.** One new read-only route, `GET /api/shows/:show/script-marks`, answering `ScriptMarks` (new in `console/shared/types.ts`): `{ speakers: { tag: string; name: string; main: boolean }[]; presets: { name: string; chain: string }[]; pauseRange: [number, number] }`. The server builds it from the cast index through the engine's `engine/src/cast.ts` helpers, from `audio.mainCast`, `audio.fxPresets` and `audio.authoredPauseRangeSeconds` in the show config. A show whose cast index cannot be read answers `speakers: []`, and the page then shows only the marks and presets lines; the editor must never fail to open because the legend did.
+**Where the data comes from.** One new read-only route, `GET /api/shows/:show/script-marks`, answering `ScriptMarks` (new in `console/shared/types.ts`): `{ speakers: { tag: string; name: string; main: boolean }[]; presets: { name: string; chain: string; about?: string }[]; pauseRange: [number, number] }`. The server builds it from the cast index through the engine's `engine/src/cast.ts` helpers, from `audio.mainCast`, `audio.fxPresets`, `audio.fxPresetNotes` (`about`, present only for a preset that has a note) and `audio.authoredPauseRangeSeconds` in the show config. A show whose cast index cannot be read answers `speakers: []`, and the page then shows only the marks and presets lines; the editor must never fail to open because the legend did.
 
 **The config is read from `showrunner.json` on every request** (ruled by Ryan 2026-12-26, later: "re-read the table on each request"). The console loads the show config once at startup for everything else it does; this route and the script-gate check (§5.7) call the engine's `loadShowConfig` again per request, so a preset added to `audio.fxPresets` reaches the legend on the next page load and the check on its next refetch, with no console restart. A file that fails to load (mid-edit, not JSON, refused by the loader) falls back to the config loaded at startup, never to an error.
 
-**Where the rendering logic lives.** The lines are composed by a pure helper in `console/src/projections.ts`, `scriptMarkLegend(marks: ScriptMarks): { examples: string[]; speakers: string[]; presets: { label: string; title: string }[]; pauseLine: string }`, unit-tested on Harbor Lights fixtures (Vale, the Warden, Pim, Maeve); the component only lays them out. One client test renders the editor on a `script.md` path with the route mocked and asserts the block is present with a Harbor Lights tag, and a second renders it on `outline.md` and asserts the block is absent.
+**Where the rendering logic lives.** The lines are composed by a pure helper in `console/src/projections.ts`, `scriptMarkLegend(marks: ScriptMarks): { examples: { text: string; title: string }[]; narrator: { text: string; title: string }; speakers: { text: string; title: string }[]; speakersNote: string; presets: { label: string; title: string }[]; pauseLine: string; noPresetsLine: string }`, every `title` being the hover text above, `speakers` at most three, unit-tested on Harbor Lights fixtures (Vale, the Warden, Pim, Maeve); the component only lays them out. One client test renders the editor on a `script.md` path with the route mocked and asserts the block is present with a Harbor Lights tag, and a second renders it on `outline.md` and asserts the block is absent.
 
 ### 5.7 The script-gate check: "add this character, or was it a typo?"
 
@@ -159,4 +172,5 @@ The script names [HARBOR], who is in the cast but has no LOCKED voice.
 
 - 2026-12-26 — approved; §5.6 (editor legend) and §5.7 (script-gate check) added at Ryan's request; seven presets ruled in.
 - 2026-12-26, fix wave after the whole-branch review — `over`, NAME and PRESET all matched without regard to case (§5.1); an unreadable cast index answers no findings (§5.7); a bare `over` is a preset finding (§5.7); the template canon carries the law (§5.7). Deferred to Ryan: a tag that resolves to a cast entry with no usable voice passes the check today (spec widening); the console reads `showrunner.json` once at startup, so a preset added to the table needs a console restart to reach the check and the legend.
+- 2026-12-26, later still, Ryan's legend request ("mouse over hints/tips"; "just 2 or 3 examples"; "sibling table is fine") — every legend item carries a hover text (§5.6); the Speakers row shows three tags and the rule instead of the roster (§5.6); `audio.fxPresetNotes` is the optional sibling table the preset hovers read (§5.2). Built by the follow-ups plan's Tasks 3 and 4.
 - 2026-12-26, later, Ryan's two rulings ("yes flag it, and re-read the table on each request"; built by `docs/plans/2026-12-26-over-fx-mark-followups.md`) — a speaker finding is any tag that is not a ready speaker, with `why` telling "no-entry" from "no-voice", and only an outline line tagged `speaks` silences it (§5.7); "Add" writes `, speaks` into an existing outline line rather than a second line (§5.7); the legend route and the script-gate check read `showrunner.json` on every request, falling back to the startup config when the file does not load (§5.6, §5.7).
