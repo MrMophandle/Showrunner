@@ -2,7 +2,7 @@
 
 **Plan:** `docs/plans/2026-12-26-over-fx-mark.md`. **Spec:** `docs/specs/2026-12-26-over-fx-mark-design.md`. **Branch:** `over-fx-mark`, executed 2026-12-26. This file is the durable record of the decisions the controller took while the plan ran, and of the items the reviews raised that this branch does not do. The SDD ledger they were first written in (`.superpowers/sdd/2026-12-26-over-fx-mark/progress.md`) is git-ignored scratch.
 
-## 1 · Rulings (R-00 … R-07)
+## 1 · Rulings (R-00 … R-09)
 
 - **R-00 (baseline).** The engine suite failed on main before this branch: `scripts/publish-kit.py:74` reads `publish.playlists` (PR #139) and the config row table had no row. Task 1 edits that table, so it added the row (`requiredBy: "none"`, default `{}`). An in-kind one-line fix, called out in its commit.
 - **R-01 (Task 3).** The legend's non-main speakers are sorted by **tag**, not by display name, so the alphabetical order is the order the reader sees (`[DOCK HAND PIM] [VALE] [WARDEN]`; by name "The Warden" would precede "Vale"). The spec said "alphabetically" without naming the key.
@@ -12,13 +12,14 @@
 - **R-05 (fix wave F1).** With an unreadable, absent or malformed cast index the script-gate check answers **no findings at all** (spec §5.7's wording), not "the index knows nobody": the cast guard stops on the bad index anyway, and a list of every tag with an Add button would be worse than silence.
 - **R-06 (fix wave F6).** `over`, the name and the preset are all matched without regard to case; the prompt said "`over` is lowercase" while the gate check accepted any case, and the check's behaviour is the law.
 - **R-07 (fix wave, reviewer's Minor 9).** A paragraph-opening bracket whose first character is a letter is a tag, so `[sic]` at a paragraph start is flagged as the unknown speaker "Sic". Accepted: a bracket at a paragraph start is where tags live. No code change; one pinning test.
+- **R-08 (Ryan, 2026-12-26 later: "yes flag it").** A tag that resolves to a cast entry with no usable voice **is a finding**. Before this ruling `[HARROW]` on Dead Light (a location entry) passed the script-gate check and failed the run at tts-script after the approval. The finding's `why` is `"no-voice"`, its sentence is "who is in the cast but has no LOCKED voice", and its Add button declares the entry speaks in the outline so the casting stop asks for the voice. Only an outline line tagged `speaks` silences either kind of speaker finding. Spec §5.7 amended; built by `docs/plans/2026-12-26-over-fx-mark-followups.md` Task 1.
+- **R-09 (Ryan, 2026-12-26 later: "re-read the table on each request").** The legend route and the script-gate check **read `showrunner.json` on every request** through the engine's `loadShowConfig`, falling back to the config loaded at startup when the file does not load. The rest of the console still reads the config once at startup. Spec §5.6 and §5.7 amended; built by the follow-ups plan's Task 2.
 
 ## 2 · Deferred, with the reason
 
 ### 2.1 Rulings for Ryan, not taken here
 
-- **A tag that resolves to a cast entry with no usable voice passes the script-gate check.** Dead Light's index has eleven entries that are places or silent (`harrow`, `relic`, `coalvane`, …). A hand-typed `[HARROW] "…"` resolves through `castKey`, so the check is silent, and the run fails at tts-script — the failed run spec §2 says should be a question. Widening the finding to "resolves to an entry that is not a speaker with a LOCKED voice, and the outline does not declare it speaks" is a spec change (§5.7) and needs Ryan's ruling. Found by the whole-branch review of 2026-12-26.
-- **The console reads `showrunner.json` once, at startup** (`console/server/show.ts`). A preset added to `audio.fxPresets` reaches the tts-script agent on its next run but reaches the gate check and the editor legend only after a console restart. Either re-read the table per request in `scriptMarks`/`scriptCheck`, or say "restart the console" in the finding's sentence.
+None open. The two items this section held on 2026-12-26 (a voiceless cast entry passing the check; the config read once at startup) were ruled the same day and are R-08 and R-09 above.
 
 ### 2.2 Console (deferred minors from the task reviews)
 
