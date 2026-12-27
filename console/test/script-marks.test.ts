@@ -32,8 +32,9 @@ const AUDIO = {
   fxPresetNotes: { COMMS: "a radio link, ship to ship or ship to dock" },
 };
 
-/** The `showrunner.json` the fixtures write, without its audio block: a test that rewrites the
- *  file after the console started spreads this and supplies its own `audio`. */
+/** The `showrunner.json` the fixtures write. It carries the shared `AUDIO` table; `marksShowWithRoot`
+ *  and a test that rewrites the file after the console started spread this and override `audio`
+ *  with their own. */
 const CONFIG = (root: string) => ({
   showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
   models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
@@ -198,6 +199,21 @@ describe("scriptFindings", () => {
     expect(scriptFindings('[HARBOR] "a"\n', indexWithVoiceless, [{ name: "Harbor", tags: ["location"] }], presets))
       .toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
   });
+  // The index files Dock Hand Pim under `pim` (the migration's key, `castKey`'s third step), with
+  // no voice: `castKey(pimIndex, "PIM")` and `castKey(pimIndex, "Dock Hand Pim")` are both `pim`.
+  const pimIndex = { version: 1, cast: { ...index.cast, pim: { name: "Dock Hand Pim", kind: "human", speaks: true } } };
+  it("names a no-voice finding after the outline line that resolves to the same entry", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "PIM", name: "Pim", line: 1 }]);
+  });
+  it("names a no-voice finding after the index entry when no outline line resolves to it", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "PIM", name: "Dock Hand Pim", line: 1 }]);
+  });
+  it("is silenced by a speaks line that resolves through the index to the same entry", () => {
+    expect(scriptFindings('[PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[DOCK HAND PIM] "a"\n', pimIndex, [{ name: "Pim", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+  });
   it("flags an unknown preset case-insensitively and names the table", () => {
     expect(scriptFindings('[VALE over BOMMS] "x"\n\n[VALE over comms] "y"\n', index, [], presets))
       .toEqual([{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 1, presets: ["COMMS", "HALL"] }]);
@@ -233,6 +249,9 @@ describe("withCastLine", () => {
   });
   it("creates the section at the end when the outline has none", () => {
     expect(withCastLine("# Outline\n\n## Beats\n- one\n", "Johnny")).toBe("# Outline\n\n## Beats\n- one\n\n## Cast\n- Johnny (guest, speaks)\n");
+  });
+  it("writes speaks into the outline's own line for a name the index files under another key", () => {
+    expect(withCastLine("# Ep\n\n## Cast\n- Pim (recurring)\n", "Pim")).toBe("# Ep\n\n## Cast\n- Pim (recurring, speaks)\n");
   });
 });
 describe("tagToName", () => {

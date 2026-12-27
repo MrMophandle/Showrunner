@@ -160,25 +160,37 @@ export function scriptTags(script: string): { tag: string; preset?: string; line
  *  speak or has no LOCKED voice, named by the entry's display name so that "Add" writes the name
  *  the index knows (ruling R-08, spec §5.7).
  *
- *  Either finding is silenced when the outline's `## Cast` lists the tag, or the resolved entry's
- *  name, on a line tagged `speaks` (by `slugName` equality). That section is what the downstream
- *  cast guard reads, and a `speaks` line makes the guard stop for the voice, which is the designed
- *  route. An outline line without `speaks` silences nothing, because the guard then demands no
- *  voice and the run would still fail at tts-script. A preset is known when some `audio.fxPresets`
- *  key equals it ignoring case. One speaker finding and one preset finding at most per mark,
- *  speaker first. */
+ *  **Either finding is silenced by an outline `## Cast` line tagged `speaks` that names the same
+ *  character:** the line and the tag slug the same (`slugName`), or both resolve through `castKey`
+ *  to the same index entry, so `- Pim (recurring, speaks)` silences `[DOCK HAND PIM]` when the index
+ *  files Dock Hand Pim under `pim`. That section is what the downstream cast guard reads, and a
+ *  `speaks` line makes the guard stop for the voice, which is the designed route. An outline line
+ *  without `speaks` silences nothing, because the guard then demands no voice and the run would
+ *  still fail at tts-script.
+ *
+ *  **A `"no-voice"` finding takes the outline's own spelling when an outline line (any tags)
+ *  resolves through `castKey` to the same entry** — `Pim` for `- Pim (recurring)` — so that Add,
+ *  which matches outline lines by slug, rewrites that line instead of appending a second name for
+ *  one seat (spec §5.7, follow-ups fix wave F1). A preset is known when some `audio.fxPresets` key
+ *  equals it ignoring case. One speaker finding and one preset finding at most per mark, speaker
+ *  first. */
 export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: OutlineCastEntry[], presets: Record<string, string>): ScriptFinding[] {
   if (index === undefined) return [];
-  const speaking = new Set(outlineCast.filter((e) => e.tags.includes("speaks")).map((e) => slugName(e.name)));
+  // Each outline line with its slug and the index key it resolves to, worked out once per call.
+  const outline = outlineCast.map((e) => ({ name: e.name, slug: slugName(e.name), key: castKey(index, e.name), speaks: e.tags.includes("speaks") }));
   const table = Object.keys(presets);
   const findings: ScriptFinding[] = [];
   for (const mark of scriptTags(script)) {
     const key = castKey(index, mark.tag);
     const entry = key === undefined ? undefined : index.cast[key];
-    const declared = speaking.has(slugName(mark.tag)) || (entry !== undefined && speaking.has(slugName(entry.name)));
+    const tagSlug = slugName(mark.tag);
+    const declared = outline.some((o) => o.speaks && (o.slug === tagSlug || (key !== undefined && o.key === key)));
     if (!declared) {
       if (entry === undefined) findings.push({ kind: "speaker", why: "no-entry", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
-      else if (!(entry.speaks === true && voiceReady(entry))) findings.push({ kind: "speaker", why: "no-voice", tag: mark.tag, name: entry.name, line: mark.line });
+      else if (!(entry.speaks === true && voiceReady(entry))) {
+        const listed = outline.find((o) => o.key === key);
+        findings.push({ kind: "speaker", why: "no-voice", tag: mark.tag, name: listed?.name ?? entry.name, line: mark.line });
+      }
     }
     if (mark.preset !== undefined && !table.some((k) => k.toLowerCase() === mark.preset!.toLowerCase())) {
       findings.push({ kind: "preset", preset: mark.preset, tag: mark.tag, line: mark.line, presets: table });

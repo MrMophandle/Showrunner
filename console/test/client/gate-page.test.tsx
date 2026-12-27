@@ -678,7 +678,7 @@ describe("the script-gate check", () => {
     await screen.findByText(/\[JOHNNY\]/);
     fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
     expect(window.confirm).toHaveBeenCalledTimes(1);
-    expect(window.confirm).toHaveBeenCalledWith("The script still names 1 unknown speaker or preset. Approve anyway?");
+    expect(window.confirm).toHaveBeenCalledWith("The script still names 1 speaker or preset that is not ready. Approve anyway?");
     expect(postsTo(fetchMock, "/gate")).toEqual([]);
   });
   it("counts in the plural when more than one finding stands", async () => {
@@ -690,7 +690,7 @@ describe("the script-gate check", () => {
     mount(gateView());
     await screen.findByText(/\[JOHNNY\]/);
     fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
-    expect(window.confirm).toHaveBeenCalledWith("The script still names 2 unknown speakers or presets. Approve anyway?");
+    expect(window.confirm).toHaveBeenCalledWith("The script still names 2 speakers or presets that are not ready. Approve anyway?");
   });
   it("asks nothing at a gate that is not the script gate", async () => {
     findings = [{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 12 }];

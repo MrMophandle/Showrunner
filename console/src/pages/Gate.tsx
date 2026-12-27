@@ -315,7 +315,7 @@ export function Gate() {
     // while the gate on the page is the script gate.
     const standing = isScriptGate ? (check.data?.findings.length ?? 0) : 0;
     if (approved && standing > 0) {
-      const what = standing === 1 ? "1 unknown speaker or preset" : `${standing} unknown speakers or presets`;
+      const what = standing === 1 ? "1 speaker or preset that is not ready" : `${standing} speakers or presets that are not ready`;
       if (!window.confirm(`The script still names ${what}. Approve anyway?`)) return;
     }
     setBusy(approved ? "approve" : "reject");

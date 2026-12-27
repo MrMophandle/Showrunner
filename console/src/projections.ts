@@ -956,8 +956,10 @@ export interface ScriptMarkLegend {
   noPresetsLine: string;
 }
 
-/** The length of a `[BEAT]` in seconds: the attribution law's number, the same in the template canon
- *  and in every show so far (spec §5.6). A show that changes it would need a config key, not planned. */
+/** The length of a `[BEAT]` in seconds: the attribution law's number, 0.8 s in
+ *  `tools/templates/canon/pipeline-artifacts.md` ("`[BEAT]` is 0.8 s") and in every show's
+ *  attribution law as of 2026-12-26 (spec §5.6). A show that changes it would need a config key,
+ *  not planned. */
 export const BEAT_SECONDS = 0.8;
 
 /** The most speaker tags the legend's Speakers row shows (spec §5.6); the route still answers all. */
