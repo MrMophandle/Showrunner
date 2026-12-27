@@ -24,7 +24,7 @@ import type { ScriptCheck, ScriptFinding, ScriptMarks } from "../shared/types.js
  *  ruling R-09). The console loads the show config once at startup into `ctx.show` for everything
  *  else; `scriptMarks` and `scriptCheck` load it again through `currentShow`, so a preset added to
  *  `audio.fxPresets` reaches both without a console restart. A file that does not load falls back
- *  to the startup config, never to an error. */
+ *  to the startup config, never to an error, and the answer's `notices` says so. */
 
 const DEFAULT_PAUSE_RANGE: [number, number] = [0.2, 3.5];
 
@@ -38,22 +38,33 @@ export function speakerTag(name: string): string {
 /** The show config as `showrunner.json` reads at this request (spec §5.6): the console loads it once
  *  at startup for everything else, but a preset added to `audio.fxPresets` must reach the legend and
  *  the check without a restart. A file that does not load — mid-edit, not JSON, refused by the
- *  loader — falls back to the startup config, never to an error. */
-async function currentShow(ctx: ShowContext): Promise<ShowConfig> {
+ *  loader — falls back to the startup config, never to an error.
+ *
+ *  **`notices` says which config answered** (spec §5.6). A clean load's notices are that load's
+ *  `warnings`. A fallback's notices are the sentence "showrunner.json did not load, so this is the
+ *  table from startup: <message>", followed by the startup config's own `warnings`, because the
+ *  answer is built from the startup config and those warnings still describe it. */
+async function currentShow(ctx: ShowContext): Promise<{ show: ShowConfig; notices: string[] }> {
   try {
-    return await loadShowConfig(ctx.showRoot);
-  } catch {
-    return ctx.show;
+    const show = await loadShowConfig(ctx.showRoot);
+    return { show, notices: show.warnings ?? [] };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      show: ctx.show,
+      notices: [`showrunner.json did not load, so this is the table from startup: ${message}`, ...(ctx.show.warnings ?? [])],
+    };
   }
 }
 
 export async function scriptMarks(ctx: ShowContext): Promise<ScriptMarks> {
-  const show = await currentShow(ctx);
+  const { show, notices } = await currentShow(ctx);
   const audio = show.audio ?? {};
   return {
     speakers: await speakers(ctx, show, audio),
     presets: presets(audio),
     pauseRange: pauseRange(audio),
+    notices,
   };
 }
 
@@ -241,22 +252,23 @@ export function tagToName(tag: string): string {
  *  is no findings at all (spec §5.7): the index is parsed but not shape-checked, so a malformed
  *  entry can throw inside `castKey`, and that throw is caught here as well. The cast index and the
  *  preset table both come from the config as `showrunner.json` reads at this request (`currentShow`,
- *  spec §5.6). */
+ *  spec §5.6), and the answer carries that read's `notices`. Every early return, the last catch
+ *  included, answers `notices: []`. */
 export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: string, runId: string): Promise<ScriptCheck> {
   const gate = await gateView(ctx, store, episodeId, runId);
-  if (gate === undefined || gate.stepId !== "script-gate") return { findings: [] };
+  if (gate === undefined || gate.stepId !== "script-gate") return { findings: [], notices: [] };
   const dir = path.join(ctx.showRoot, ctx.episodesDir, episodeId);
   let script: string;
-  try { script = await readFile(path.join(dir, "script.md"), "utf8"); } catch { return { findings: [] }; }
+  try { script = await readFile(path.join(dir, "script.md"), "utf8"); } catch { return { findings: [], notices: [] }; }
   let outlineCast: OutlineCastEntry[] = [];
   try { outlineCast = parseCastSection(await readFile(path.join(dir, "outline.md"), "utf8")).entries; } catch { /* no outline cast */ }
   let index: CastIndex | undefined;
-  const show = await currentShow(ctx);
+  const { show, notices } = await currentShow(ctx);
   try { index = await loadCastIndex(ctx.showRoot, show); } catch { index = undefined; }
   const table = show.audio?.["fxPresets"];
   const presets: Record<string, string> = {};
   if (typeof table === "object" && table !== null) {
     for (const [k, v] of Object.entries(table as Record<string, unknown>)) if (typeof v === "string") presets[k] = v;
   }
-  try { return { findings: scriptFindings(script, index, outlineCast, presets) }; } catch { return { findings: [] }; }
+  try { return { findings: scriptFindings(script, index, outlineCast, presets), notices }; } catch { return { findings: [], notices: [] }; }
 }

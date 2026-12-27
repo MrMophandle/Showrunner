@@ -135,6 +135,23 @@ describe("the config is read on every request", () => {
     await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { COMMS: 7 } } }));
     expect((await marks(app)).presets.map((p) => p.name)).toEqual(["COMMS", "HALL"]);
   });
+  it("answers notices: [] when showrunner.json loads cleanly", async () => {
+    const { app } = await marksShowWithRoot({ cast: CAST, audio: AUDIO });
+    expect((await marks(app)).notices).toEqual([]);
+  });
+  it("names a showrunner.json that did not load, and carries the startup config's warnings", async () => {
+    const { app, root } = await marksShowWithRoot({ cast: CAST, audio: { ...AUDIO, fxPresetNotes: { COMMS: "" } } });
+    const warning = "showrunner.json: audio.fxPresetNotes.COMMS was ignored: it must be a non-empty string (one sentence describing the preset)";
+    expect((await marks(app)).notices).toEqual([warning]);
+    expect((await marks(app)).presets.find((p) => p.name === "COMMS")).not.toHaveProperty("about");
+    await writeIn(root, "showrunner.json", "not json");
+    const fallen = (await marks(app)).notices;
+    expect(fallen).toHaveLength(2);
+    expect(fallen[0]).toMatch(/^showrunner\.json did not load, so this is the table from startup: showrunner\.json at .* is not valid JSON/);
+    expect(fallen[1]).toBe(warning);
+    await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { COMMS: 7 } } }));
+    expect((await marks(app)).notices[0]).toMatch(/^showrunner\.json did not load, so this is the table from startup: .*audio\.fxPresets\.COMMS/);
+  });
 });
 
 describe("scriptTags", () => {
@@ -281,6 +298,11 @@ describe("GET /script-check and POST /cast-line", () => {
     expect(res.status).toBe(200);
     return (await res.json() as ScriptCheck).findings;
   }
+  async function checked(app: Hono<ShowVars>): Promise<ScriptCheck> {
+    const res = await app.request(check);
+    expect(res.status).toBe(200);
+    return await res.json() as ScriptCheck;
+  }
   const postName = (app: Hono<ShowVars>, body: unknown) =>
     app.request(castLine, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
@@ -310,6 +332,18 @@ describe("GET /script-check and POST /cast-line", () => {
     expect((await findings(app)).map((f) => f.kind)).toEqual(["preset"]);
     await writeIn(root, "showrunner.json", JSON.stringify({ ...CONFIG(root), audio: { ...AUDIO, fxPresets: { ...AUDIO.fxPresets, SUIT: "highpass=f=500" } } }));
     expect(await findings(app)).toEqual([]);
+  });
+  it("answers notices: [] when showrunner.json loads, and names a showrunner.json that did not load", async () => {
+    const { root, app } = await atScriptGate('[VALE] "x"\n');
+    expect((await checked(app)).notices).toEqual([]);
+    await writeIn(root, "showrunner.json", "not json");
+    expect((await checked(app)).notices[0]).toMatch(/^showrunner\.json did not load, so this is the table from startup: /);
+  });
+  it("answers { findings: [], notices: [] } when the open gate is not the script gate, even while showrunner.json does not load", async () => {
+    const { root, app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("casting-gate")] });
+    expect(await checked(app)).toEqual({ findings: [], notices: [] });
+    await writeIn(root, "showrunner.json", "not json");
+    expect(await checked(app)).toEqual({ findings: [], notices: [] });
   });
   it("answers an empty list when the open gate is not the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });

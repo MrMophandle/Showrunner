@@ -81,6 +81,7 @@ const MARKS = {
   speakers: [{ tag: "WARDEN", name: "The Warden", main: true }, { tag: "VALE", name: "Vale", main: true }, { tag: "DOCK HAND PIM", name: "Dock Hand Pim", main: false }, { tag: "MAEVE", name: "Maeve", main: false }],
   presets: [{ name: "COMMS", chain: "highpass=f=400,lowpass=f=3000", about: "a radio link, ship to ship or ship to dock" }],
   pauseRange: [0.2, 3.5],
+  notices: [] as string[],
 };
 
 /** The network: the file read, the marks the legend is built from, and a POST that answers as
@@ -280,6 +281,16 @@ describe("the editor page's marks legend", () => {
     expect(within(legend).getByText("any voiced cast name, in caps")).toBeInTheDocument();
     expect(within(legend).queryByText("[MAEVE]")).toBeNull();
     expect(legend).toHaveAttribute("open");
+    expect(screen.queryByText(/did not load/)).toBeNull();
+  });
+
+  it("shows a config notice under the legend", async () => {
+    const notice = "showrunner.json did not load, so this is the table from startup: showrunner.json at /tmp/x/showrunner.json is not valid JSON: Unexpected token";
+    stubFetch(() => new Response("{}", { status: 200 }), () => new Response(JSON.stringify({ ...MARKS, notices: [notice] }), { status: 200 }));
+    mount();
+    const legend = await screen.findByRole("group", { name: "Marks" });
+    expect(screen.getByText(/did not load, so this is the table from startup/)).toBeInTheDocument();
+    expect(within(legend).getByText(notice)).toHaveClass("quiet");
   });
 
   it("shows no legend on the outline, and never asks for the marks", async () => {
