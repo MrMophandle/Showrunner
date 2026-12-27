@@ -519,6 +519,17 @@ export interface FileRead { path: string; text: string; hash: string }
 /** The answer to a write: the hash of what is now on disk, which is the next write's `baseHash`. */
 export interface FileWritten { path: string; hash: string; bytes: number }
 
+/** What the script editor's marks legend is built from (spec 2026-12-26 §5.6): every cast entry a
+ *  `[TAG]` may name, the show's fx presets by name, and the authored-pause range. `tag` is the
+ *  entry's display name in caps — what the attribution law and the tts-script agent match on.
+ *  `main` marks a member of `audio.mainCast`, and the list is main cast first in config order,
+ *  then the rest by tag. The narrator is never listed: untagged means narrator. */
+export interface ScriptMarks {
+  speakers: { tag: string; name: string; main: boolean }[];
+  presets: { name: string; chain: string }[];
+  pauseRange: [number, number];
+}
+
 /** Everything the Gate page draws: the question the gate is asking, the files it is asking about,
  *  and the evidence the pipeline gathered before it asked.
  *

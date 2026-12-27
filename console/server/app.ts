@@ -20,6 +20,7 @@ import {
 } from "./bible.js";
 import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, slugFiled, startAudition, startCast, writeShortlist } from "./casting.js";
 import { slateRows } from "./slate.js";
+import { scriptMarks } from "./script-marks.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
 import { checkSetupRunId } from "../worker/setup.js";
@@ -1077,6 +1078,11 @@ export function createApp(
   // New-episode picker (`server/slate.ts`). The parser is lenient and the route never answers
   // non-200 for a readable show, so the Board can treat any failure as an empty slate.
   app.get("/api/shows/:show/slate", async (c) => c.json(await slateRows(c.get("ctx"))));
+
+  // ── the script marks legend ───────────────────────────────────────────────────────────────
+  // Read-only: what the script editor's marks legend reads (`server/script-marks.ts`) — the cast
+  // tags, the fx presets and the pause range. Never non-200 for a readable show.
+  app.get("/api/shows/:show/script-marks", async (c) => c.json(await scriptMarks(c.get("ctx"))));
 
   // ── the bible ─────────────────────────────────────────────────────────────────────────────
   //
