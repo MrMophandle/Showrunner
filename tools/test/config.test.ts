@@ -112,6 +112,13 @@ describe("buildShowConfig: the values derived from the identity", () => {
     ]);
   });
 
+  it("ships one note per house preset under audio.fxPresetNotes, under the presets' own keys in their order", () => {
+    const notes = at(config, "audio.fxPresetNotes") as Record<string, string>;
+    expect(Object.keys(notes)).toEqual(Object.keys(at(config, "audio.fxPresets") as Record<string, string>));
+    expect(notes["COMMS"]).toBe("a radio link, ship to ship or ship to dock");
+    expect(notes["BREAKING"]).toBe("a failing link, chopped and dropping out");
+  });
+
   it("leaves the keys a new show cannot know empty rather than inheriting another show's", () => {
     expect(at(config, "publish.playlistUrl")).toBe("");
     expect(at(config, "publish.tags")).toBe("");

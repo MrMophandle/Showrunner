@@ -114,6 +114,17 @@ export function buildShowConfig(id: ShowIdentity, cast: string[]): Record<string
         LOG: "highpass=f=300,lowpass=f=4000,acrusher=bits=10:mix=0.3",
         BREAKING: "highpass=f=500,lowpass=f=2500,tremolo=f=9:d=0.5",
       },
+      // One plain sentence per preset above, under the same keys in the same order: the script
+      // editor's marks legend shows a preset's sentence as the hover on its name; the tts-script prompt never reads it.
+      fxPresetNotes: {
+        COMMS: "a radio link, ship to ship or ship to dock",
+        SUIT: "a helmet radio, tight and compressed like a voice-activated mic",
+        PA: "the ship's own speakers",
+        BULKHEAD: "heard through a hatch or a wall, muffled",
+        HALL: "a big empty volume, a hold or a hall",
+        LOG: "a played-back recording, slightly degraded",
+        BREAKING: "a failing link, chopped and dropping out",
+      },
     },
     // The one key of the cast group: where the show keeps its record of who has a sheet, a face
     // and a voice. Written explicitly though it is the engine's own default, so an author reading

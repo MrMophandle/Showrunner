@@ -95,6 +95,20 @@ describe("loadShowConfig", () => {
   it("carries an audio.fxPresets row defaulted to {}", () => {
     expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.fxPresets")?.default).toEqual({});
   });
+  it("materialises audio.fxPresetNotes as {} when absent, keeps a configured table, and refuses a bad one by name", async () => {
+    expect((await loadShowConfig(await root(good))).audio?.["fxPresetNotes"]).toEqual({});
+    const notes = { COMMS: "a radio link", HALL: "a big empty volume" };
+    expect((await loadShowConfig(await root({ ...good, audio: { fxPresetNotes: notes } }))).audio?.["fxPresetNotes"]).toEqual(notes);
+    for (const bad of [3, null, "", true, ["x"]]) {
+      const dir = await root({ ...good, audio: { fxPresetNotes: { COMMS: bad } } });
+      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(ShowConfigError);
+      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(/audio\.fxPresetNotes\.COMMS/);
+    }
+    await expect(loadShowConfig(await root({ ...good, audio: { fxPresetNotes: "COMMS" } }))).rejects.toThrow(/audio\.fxPresetNotes/);
+  });
+  it("carries an audio.fxPresetNotes row defaulted to {}", () => {
+    expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.fxPresetNotes")?.default).toEqual({});
+  });
 
   it("audio.castingLanguage defaults to en and audio.guestRefsDir is gone", async () => {
     await loadShowConfig(await root(good));
