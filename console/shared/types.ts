@@ -530,6 +530,14 @@ export interface ScriptMarks {
   pauseRange: [number, number];
 }
 
+/** One thing the script names that the show does not know (spec 2026-12-26 §5.7). `line` is the
+ *  1-based line of the paragraph that carries the mark. A speaker finding resolves to no cast
+ *  entry and to no outline `## Cast` line; a preset finding names no key of `audio.fxPresets`. */
+export type ScriptFinding =
+  | { kind: "speaker"; tag: string; name: string; line: number }
+  | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
+export interface ScriptCheck { findings: ScriptFinding[] }
+
 /** Everything the Gate page draws: the question the gate is asking, the files it is asking about,
  *  and the evidence the pipeline gathered before it asked.
  *

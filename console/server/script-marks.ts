@@ -1,6 +1,10 @@
-import { castKey, loadCastIndex, voiceReady, type CastIndex } from "@showrunner/engine";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { castKey, loadCastIndex, parseCastSection, slugName, voiceReady, type CastIndex } from "@showrunner/engine";
+import { gateView } from "./gates.js";
+import type { RunStore } from "./runs.js";
 import type { ShowContext } from "./show.js";
-import type { ScriptMarks } from "../shared/types.js";
+import type { ScriptCheck, ScriptFinding, ScriptMarks } from "../shared/types.js";
 
 /** What the script editor's marks legend is built from (spec 2026-12-26 §5.6): the cast tags a
  *  `[TAG]` or `[TAG over PRESET]` mark may name, the show's fx presets, and the authored-pause
@@ -82,4 +86,94 @@ function orderedSpeakers(index: CastIndex, audio: Record<string, unknown>): Scri
     .map((key) => ({ tag: speakerTag(cast[key]!.name), name: cast[key]!.name, main: false }))
     .sort((a, b) => a.tag.localeCompare(b.tag));
   return [...out, ...rest];
+}
+
+/** The script-gate check (spec 2026-12-26 §5.7): the speakers and presets the script names that the
+ *  show does not know, asked about at the open script gate rather than failing the run later at the
+ *  manifest step. */
+
+const MARK = /^\[([^\]]+)\]/;
+const OVER = /\s+over\s+/i;
+const NOT_A_SPEAKER = /^(BEAT|PAUSE\b.*)$/i;
+
+/** The marks a script carries: one per paragraph that opens with a bracket tag that is not BEAT or PAUSE. */
+export function scriptTags(script: string): { tag: string; preset?: string; line: number }[] {
+  const out: { tag: string; preset?: string; line: number }[] = [];
+  const lines = script.split("\n");
+  let paragraphStart = true;
+  lines.forEach((text, i) => {
+    if (text.trim() === "") { paragraphStart = true; return; }
+    if (!paragraphStart) return;
+    paragraphStart = false;
+    const m = MARK.exec(text.trimStart());
+    if (!m || m[1] === undefined) return;
+    const inside = m[1].trim();
+    if (NOT_A_SPEAKER.test(inside)) return;
+    const [tag, preset] = inside.split(OVER, 2).map((part) => part.trim());
+    if (tag === undefined || tag === "") return;
+    out.push(preset === undefined || preset === "" ? { tag, line: i + 1 } : { tag, preset, line: i + 1 });
+  });
+  return out;
+}
+
+/** A speaker is known when the cast index resolves the tag (the same `castKey` the manifest step
+ *  uses) or the outline's `## Cast` lists it: that section is what the downstream cast guard reads,
+ *  so a name added there from this gate is declared for the episode and must stop being asked
+ *  about. A preset is known when some `audio.fxPresets` key equals it ignoring case. One speaker
+ *  finding and one preset finding at most per mark, speaker first. */
+export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: string[], presets: Record<string, string>): ScriptFinding[] {
+  const outlineSlugs = new Set(outlineCast.map(slugName));
+  const table = Object.keys(presets);
+  const findings: ScriptFinding[] = [];
+  for (const mark of scriptTags(script)) {
+    const known = (index !== undefined && castKey(index, mark.tag) !== undefined) || outlineSlugs.has(slugName(mark.tag));
+    if (!known) findings.push({ kind: "speaker", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
+    if (mark.preset !== undefined && !table.some((k) => k.toLowerCase() === mark.preset!.toLowerCase())) {
+      findings.push({ kind: "preset", preset: mark.preset, tag: mark.tag, line: mark.line, presets: table });
+    }
+  }
+  return findings;
+}
+
+/** Appends `- <name> (guest, speaks)` to the outline's `## Cast` (created at the end when absent). Returns the new text. Idempotent on an already-listed name (by slugName). */
+export function withCastLine(outline: string, name: string): string {
+  const slug = slugName(name);
+  if (parseCastSection(outline).entries.some((e) => slugName(e.name) === slug)) return outline;
+  const entry = `- ${name.trim()} (guest, speaks)`;
+  const lines = outline.split("\n");
+  const heading = lines.findIndex((l) => /^## Cast\b/.test(l));
+  if (heading === -1) return `${outline.replace(/\n*$/, "\n")}\n## Cast\n${entry}\n`;
+  // The section runs to the next heading of any level (as `parseCastSection` reads it) or EOF;
+  // the line goes after its last non-blank line, so the blank line before the next heading stays.
+  let end = lines.findIndex((l, i) => i > heading && /^#{1,6} /.test(l));
+  if (end === -1) end = lines.length;
+  let last = end - 1;
+  while (last > heading && lines[last]!.trim() === "") last--;
+  lines.splice(last + 1, 0, entry);
+  return lines.join("\n");
+}
+
+/** `[DOCK HAND PIM]` → "Dock Hand Pim". */
+export function tagToName(tag: string): string {
+  return tag.trim().split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+}
+
+/** Empty unless the run's open gate is the script gate; an unreadable script is no findings, an
+ *  unreadable outline is no outline cast, and an absent or unreadable cast index knows nobody. */
+export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: string, runId: string): Promise<ScriptCheck> {
+  const gate = await gateView(ctx, store, episodeId, runId);
+  if (gate === undefined || gate.stepId !== "script-gate") return { findings: [] };
+  const dir = path.join(ctx.showRoot, ctx.episodesDir, episodeId);
+  let script: string;
+  try { script = await readFile(path.join(dir, "script.md"), "utf8"); } catch { return { findings: [] }; }
+  let outlineCast: string[] = [];
+  try { outlineCast = parseCastSection(await readFile(path.join(dir, "outline.md"), "utf8")).entries.map((e) => e.name); } catch { /* no outline cast */ }
+  let index: CastIndex | undefined;
+  try { index = await loadCastIndex(ctx.showRoot, ctx.show); } catch { index = undefined; }
+  const table = ctx.show.audio?.["fxPresets"];
+  const presets: Record<string, string> = {};
+  if (typeof table === "object" && table !== null) {
+    for (const [k, v] of Object.entries(table as Record<string, unknown>)) if (typeof v === "string") presets[k] = v;
+  }
+  return { findings: scriptFindings(script, index, outlineCast, presets) };
 }

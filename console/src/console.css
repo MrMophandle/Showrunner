@@ -533,6 +533,11 @@ select { min-height: var(--tap); }
 .editor-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .editor-path { color: var(--text-dim); }
 .editor-notice { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.9rem; margin: 0; }
+/* The script-gate check's findings, between the artifacts and the answer: the notice's look, each
+   finding a row whose sentence, button and link wrap together on a narrow screen. */
+.script-check { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.9rem; margin: 0; }
+.finding { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: baseline; }
+.finding + .finding { margin-top: 0.4rem; }
 /* The marks legend above a script's box: the notice's look, its rows wrapping on a narrow screen,
    each row's label held to one width so the marks line up under each other. */
 .marks-legend { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.9rem; margin: 0; }

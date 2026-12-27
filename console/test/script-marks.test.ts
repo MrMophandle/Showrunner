@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import type { Hono } from "hono";
-import { SHOW_KEY_FIXTURE, appWith, makeShow, writeIn } from "./helpers.js";
+import { SHOW_KEY_FIXTURE, appWith, makeShow, seedRun, writeIn, writeLock, type SeedEvent } from "./helpers.js";
 import { createApp, type ShowVars } from "../server/app.js";
-import type { ScriptMarks } from "../shared/types.js";
+import { scriptFindings, scriptTags, tagToName, withCastLine } from "../server/script-marks.js";
+import type { FileWritten, ScriptCheck, ScriptMarks, SseMessage } from "../shared/types.js";
 
 /** The script-marks route (spec 2026-12-26 §5.6): what the script editor's marks legend is built
  *  from — the cast tags a `[TAG]` may name, the show's fx presets, and the authored-pause range.
@@ -91,5 +92,130 @@ describe("GET /script-marks", () => {
     expect(body.pauseRange).toEqual([0.2, 3.5]);
     expect(body.presets).toEqual([]);
     expect(body.speakers.map((s) => s.tag)).toEqual(["DOCK HAND PIM", "VALE", "WARDEN"]);   // no main cast: all by tag
+  });
+});
+
+describe("scriptTags", () => {
+  it("reads a plain tag, an over tag and the line, and ignores BEAT and PAUSE", () => {
+    const script = '## SCENE ONE\n\n[VALE] "Late again."\n\nHe waited. [BEAT] Nothing.\n\n[PAUSE 2.0]\n\n[Dock Hand Pim over comms] "Tide is turning."\n';
+    expect(scriptTags(script)).toEqual([{ tag: "VALE", line: 3 }, { tag: "Dock Hand Pim", preset: "comms", line: 9 }]);
+  });
+});
+describe("scriptFindings", () => {
+  const index = { version: 1, cast: { vale: { name: "Vale", kind: "human", speaks: true }, "the-warden": { name: "The Warden", kind: "human", speaks: true } } };
+  const presets = { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8" };
+  it("flags a tag that resolves to nobody, with its title-cased name", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+  });
+  it("resolves tags the way the index does: THE WARDEN, WARDEN and vale are all known", () => {
+    expect(scriptFindings('[THE WARDEN] "a"\n\n[WARDEN] "b"\n\n[vale] "c"\n', index, [], presets)).toEqual([]);
+  });
+  it("is silent about a tag the outline already lists", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, ["Johnny"], presets)).toEqual([]);
+  });
+  it("flags an unknown preset case-insensitively and names the table", () => {
+    expect(scriptFindings('[VALE over BOMMS] "x"\n\n[VALE over comms] "y"\n', index, [], presets))
+      .toEqual([{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 1, presets: ["COMMS", "HALL"] }]);
+  });
+  it("flags both halves of one mark when both are unknown", () => {
+    expect(scriptFindings('[JOHNNY over BOMMS] "x"\n', index, [], presets).map((f) => f.kind)).toEqual(["speaker", "preset"]);
+  });
+  it("treats a missing index as knowing nobody", () => {
+    expect(scriptFindings('[VALE] "x"\n', undefined, [], presets)).toEqual([{ kind: "speaker", tag: "VALE", name: "Vale", line: 1 }]);
+  });
+});
+describe("withCastLine", () => {
+  it("appends to an existing ## Cast section, once", () => {
+    const outline = "# Outline\n\n## Cast\n- Vale (lead, speaks)\n\n## Beats\n- one\n";
+    const once = withCastLine(outline, "Johnny");
+    expect(once).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Johnny (guest, speaks)\n\n## Beats\n- one\n");
+    expect(withCastLine(once, "Johnny")).toBe(once);
+    expect(withCastLine(once, "JOHNNY")).toBe(once);
+  });
+  it("creates the section at the end when the outline has none", () => {
+    expect(withCastLine("# Outline\n\n## Beats\n- one\n", "Johnny")).toBe("# Outline\n\n## Beats\n- one\n\n## Cast\n- Johnny (guest, speaks)\n");
+  });
+});
+describe("tagToName", () => {
+  it("title-cases each word", () => { expect(tagToName("DOCK HAND PIM")).toBe("Dock Hand Pim"); expect(tagToName("johnny")).toBe("Johnny"); });
+});
+
+describe("GET /script-check and POST /cast-line", () => {
+  const SCRIPT = "Episodes/s02e01/script.md";
+  const OUTLINE = "Episodes/s02e01/outline.md";
+  const STARTED: SeedEvent = { kind: "run_started", payload: { pipeline: "episode", episodeId: "s02e01" } };
+  const gateOpen = (stepId: string): SeedEvent => ({ stepId, kind: "gate_opened", payload: { attempt: 1, message: `Approve ${stepId}.` } });
+  async function atScriptGate(script: string, opts: { outline?: string; events?: SeedEvent[] } = {}) {
+    const root = await makeShow();
+    await writeIn(root, "Canon/cast.json", JSON.stringify({ version: 1, cast: CAST }));
+    await writeIn(root, "showrunner.json", JSON.stringify({
+      showName: "Harbor Light", showSlug: "HarborLight", promptsDir: "prompts",
+      models: { medium: "m", large: "l", writer: "w" }, airMap: {}, output: { nasRoot: path.join(root, "nas") },
+      audio: AUDIO,
+    }));
+    await writeIn(root, SCRIPT, script);
+    await writeIn(root, OUTLINE, opts.outline ?? "# Outline\n\n## Cast\n- Vale (lead, speaks)\n");
+    await seedRun(root, "s02e01", "r1", opts.events ?? [STARTED, gateOpen("script-gate")]);
+    const w = await appWith(root);
+    return { root, app: createApp(w.shows, w.stores, {}), store: w.stores.get(SHOW_KEY_FIXTURE)! };
+  }
+  const check = `http://local/api/shows/${SHOW_KEY_FIXTURE}/episodes/s02e01/runs/r1/script-check`;
+  const castLine = `http://local/api/shows/${SHOW_KEY_FIXTURE}/episodes/s02e01/runs/r1/cast-line`;
+  async function findings(app: Hono<ShowVars>): Promise<ScriptCheck["findings"]> {
+    const res = await app.request(check);
+    expect(res.status).toBe(200);
+    return (await res.json() as ScriptCheck).findings;
+  }
+  const postName = (app: Hono<ShowVars>, body: unknown) =>
+    app.request(castLine, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("lists the script's unknown speakers and presets at the script gate", async () => {
+    const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n\n[VALE over BOMMS] "x"\n');
+    expect(await findings(app)).toEqual([
+      { kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 },
+      { kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] },
+    ]);
+  });
+  it("answers an empty list when the open gate is not the script gate", async () => {
+    const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });
+    expect(await findings(app)).toEqual([]);
+  });
+  it("answers an empty list when no gate is open", async () => {
+    const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED] });
+    expect(await findings(app)).toEqual([]);
+  });
+  it("POST cast-line appends the line, publishes a file notice for the outline, and the finding clears", async () => {
+    const { root, app, store } = await atScriptGate('[JOHNNY] "Hey guys!"\n');
+    const seen: SseMessage[] = [];
+    const unsubscribe = store.subscribe((m) => { seen.push(m); });
+    const res = await postName(app, { name: "Johnny" });
+    unsubscribe();
+    expect(res.status).toBe(200);
+    const written = await res.json() as FileWritten;
+    expect(written.path).toBe(OUTLINE);
+    expect(written.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(await readFile(path.join(root, OUTLINE), "utf8")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Johnny (guest, speaks)\n");
+    expect(seen).toContainEqual(expect.objectContaining({ type: "file", path: OUTLINE, hash: written.hash }));
+    expect((await findings(app)).filter((f) => f.kind === "speaker" && f.tag === "JOHNNY")).toEqual([]);
+  });
+  it("POST cast-line is refused when the open gate is not the script gate (403), when the run is held (409), and with no name (400)", async () => {
+    const elsewhere = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });
+    const refused = await postName(elsewhere.app, { name: "Johnny" });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "a cast line is added from the script gate only" });
+
+    const held = await atScriptGate('[JOHNNY] "Hey guys!"\n');
+    await writeLock(held.root, "s02e01", "r1", process.pid);
+    expect((await postName(held.app, { name: "Johnny" })).status).toBe(409);
+    expect(await readFile(path.join(held.root, OUTLINE), "utf8")).not.toContain("Johnny");
+
+    expect((await postName(held.app, {})).status).toBe(400);
+    expect((await postName(held.app, { name: "  " })).status).toBe(400);
+    expect((await postName(held.app, { name: "Johnny\n## Beats" })).status).toBe(400);
+  });
+  it("POST cast-line answers 404 when the episode has no outline", async () => {
+    const { root, app } = await atScriptGate('[JOHNNY] "Hey guys!"\n');
+    await rm(path.join(root, OUTLINE));
+    expect((await postName(app, { name: "Johnny" })).status).toBe(404);
   });
 });
