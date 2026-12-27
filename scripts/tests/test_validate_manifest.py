@@ -232,6 +232,25 @@ def test_a_leaked_authoring_mark_fails(show_root: Path) -> None:
     assert "authoring mark leaked" in done.stdout
 
 
+def test_a_leaked_over_mark_fails_whatever_its_case(show_root: Path) -> None:
+    # The old pattern matched all-caps tokens only; `over` is lowercase by the mark's grammar
+    # (spec 2026-12-26 §5.1), so a leaked `[VALE over COMMS]` was read aloud.
+    for mark in ("[VALE over COMMS]", "[Vale over COMMS]", "[DOCK HAND PIM over PA]"):
+        leaked = [dict(GOOD[0]), dict(GOOD[1], text=f"{mark} You are late, keeper.")]
+        _episode(show_root, leaked, ("narrator", "Maeve"))
+        done = _run(show_root, "ep01")
+        assert done.returncode != 0, mark
+        assert "authoring mark leaked" in done.stdout, mark
+
+
+def test_a_bracket_that_opens_lowercase_is_not_a_mark(show_root: Path) -> None:
+    # Prose may carry an editorial bracket; the law says a mark opens with a capital letter.
+    ok = [dict(GOOD[0], text="The lamp [sic] turned over the water."), dict(GOOD[1])]
+    _episode(show_root, ok, ("narrator", "Maeve"))
+    done = _run(show_root, "ep01")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_show_root_can_be_given_from_elsewhere(show_root: Path, tmp_path: Path) -> None:
     _episode(show_root, GOOD, ("narrator", "Maeve"))
     elsewhere = tmp_path / "elsewhere"
