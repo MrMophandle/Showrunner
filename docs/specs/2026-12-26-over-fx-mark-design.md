@@ -36,7 +36,7 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 ### 5.1 The mark
 
-- Grammar: `[NAME over PRESET]`, where `NAME` is a cast tag exactly as today and `PRESET` is a key of the preset table (§5.2). `over` is lowercase; `NAME` and `PRESET` are written in caps by convention, and the prompt matches them case-insensitively.
+- Grammar: `[NAME over PRESET]`, where `NAME` is a cast tag exactly as today and `PRESET` is a key of the preset table (§5.2). `NAME` and `PRESET` are written in caps and `over` in lowercase by convention; all three are matched without regard to case (ruling R-06 of the 2026-12-26 fix wave — the gate check and the prompt agree).
 - Scope: the quoted words of that paragraph only. Unquoted words in the paragraph stay the narrator's and take no preset. The next paragraph, tagged or not, is clean; nothing persists.
 - Worked example (Ryan's, 2026-12-26):
 
@@ -131,11 +131,14 @@ The script names preset BOMMS, which is not in audio.fxPresets.
 
 - **A speaker finding** is a `[TAG]` or `[TAG over PRESET]` whose TAG resolves to no cast-index entry (`castKey`) **and** to no line of the outline's `## Cast` (by `slugName` equality). A tag already listed in the outline is not a finding: the cast guard will stop for it and the Casting page will list it, which is the designed route.
 - **A preset finding** is an `over` mark whose PRESET is not a key of `audio.fxPresets`, compared without regard to case. The line names every preset in the table.
-- `[BEAT]` and `[PAUSE n]` are never findings.
+- `[BEAT]` and `[PAUSE n]` are never findings. An `over` with nothing after it (`[VALE over]`, `[VALE over ]`) is a preset finding with an empty preset — "The script's over mark on [VALE] names no preset." — never a speaker finding (fix wave F4). A paragraph that does not open with `[` carries no mark, whatever brackets its first line holds.
+- When the cast index cannot be read (absent, not JSON, or carrying a malformed entry) the check answers **no findings at all** — not "knows nobody" (ruling R-05): the cast guard stops on the bad index anyway, and a list of every tag with an Add button would be worse than silence.
 - **"Add <Name>"** appends `- <Name> (guest, speaks)` to the outline's `## Cast` section (creating the section at the end of the outline if it has none), where `<Name>` is the tag in title case (`[DOCK HAND PIM]` → `Dock Hand Pim`). It is the one write the console makes to a file the open gate does not list. `editableArtifact`'s rule — the outline is not editable at the script gate "because nothing downstream would notice the edit" — does not hold for the Cast section: `refs-ready` reads exactly that section downstream, so this write is fenced on its own: the open gate must be `script-gate`, the run lock must not be held, and the write publishes a `file` notice for the outline like any editor save.
 - **"Open the editor"** is the existing edit link for the script.
 - The lines refresh on every `file` notice for the script, so a corrected typo disappears on save.
 - **Approve with findings standing** asks once, in the browser's confirm: "The script still names N unknown speaker(s) or preset(s). Approve anyway?" Approval is not blocked: the manifest step's hard error remains the backstop, and the showrunner may know better.
+
+**The template show carries the same law.** `tools/templates/canon/pipeline-artifacts.md` gains the "Channel and room presets" subsection in Harbor Lights names (fix wave F2), so a new show's attribution law and its tts-script prompt agree.
 
 **Where it lives.** A read-only route `GET …/runs/:run/script-check` answering `ScriptCheck` (findings for the run's script; an empty list when no gate is open, when the open gate is not `script-gate`, or when the script or the cast index cannot be read); a write route `POST …/runs/:run/cast-line` with body `{ name }`; the pure scan `scriptFindings(script, index, outlineCast, presets)` beside Task 3's `scriptMarks` in `console/server/script-marks.ts`, unit-tested on Harbor Lights.
 
@@ -145,3 +148,8 @@ The script names preset BOMMS, which is not in audio.fxPresets.
 - How `show-config.ts` fills the `{}` default (follow the row table's existing pattern for defaulted keys).
 - The Dead Light commit's branch: Ryan's call at the time, since the show checkout is on an episode branch.
 - The legend's CSS: follow the editor's existing `editor-head` and `quiet` styles; no new colour.
+
+## 7 · Change log
+
+- 2026-12-26 — approved; §5.6 (editor legend) and §5.7 (script-gate check) added at Ryan's request; seven presets ruled in.
+- 2026-12-26, fix wave after the whole-branch review — `over`, NAME and PRESET all matched without regard to case (§5.1); an unreadable cast index answers no findings (§5.7); a bare `over` is a preset finding (§5.7); the template canon carries the law (§5.7). Deferred to Ryan: a tag that resolves to a cast entry with no usable voice passes the check today (spec widening); the console reads `showrunner.json` once at startup, so a preset added to the table needs a console restart to reach the check and the legend.
