@@ -63,7 +63,7 @@ cast "direction". Rules:
   (Scene headers like "## SCENE ONE" and the title card line are
   omitted — they are visual, not narrated.)
 - **AUTHORING MARKS — the script carries three kinds of square-bracket
-  mark, both stated in `## Script dialogue attribution` of
+  mark, all stated in `## Script dialogue attribution` of
   `Canon/pipeline-artifacts.md`. NONE OF THEM IS EVER SPOKEN. Strip all
   three from every `text` field; a bracket mark reaching `text` is a
   defect, not a reading.**
@@ -109,8 +109,8 @@ cast "direction". Rules:
   over comms still sounds like a translator. Copy both chains VERBATIM;
   never compose or edit a filter. Unquoted words in the paragraph stay
   the narrator's and take no preset. Nothing persists: the next
-  paragraph, tagged or not, is clean. `over` is lowercase; the name and
-  the preset are matched without regard to case. The presets are the
+  paragraph, tagged or not, is clean. `over`, the name and the preset
+  are all matched without regard to case. The presets are the
   show's, rendered here from `audio.fxPresets` in the show config:
 
   {{show.audio.fxPresets}}
