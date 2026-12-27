@@ -117,16 +117,45 @@ describe("scriptTags", () => {
   });
 });
 describe("scriptFindings", () => {
-  const index = { version: 1, cast: { vale: { name: "Vale", kind: "human", speaks: true }, "the-warden": { name: "The Warden", kind: "human", speaks: true } } };
+  const index = { version: 1, cast: {
+    narrator: { name: "Narrator", kind: "voice", speaks: true, voice: locked },
+    vale: { name: "Vale", kind: "human", speaks: true, voice: locked },
+    "the-warden": { name: "The Warden", kind: "human", speaks: true, voice: locked },
+  } };
   const presets = { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8" };
   it("flags a tag that resolves to nobody, with its title-cased name", () => {
-    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [], presets)).toEqual([{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 }]);
   });
   it("resolves tags the way the index does: THE WARDEN, WARDEN and vale are all known", () => {
     expect(scriptFindings('[THE WARDEN] "a"\n\n[WARDEN] "b"\n\n[vale] "c"\n', index, [], presets)).toEqual([]);
   });
-  it("is silent about a tag the outline already lists", () => {
-    expect(scriptFindings('[JOHNNY] "Hey."\n', index, ["Johnny"], presets)).toEqual([]);
+  const VOICELESS = {
+    harbor: { name: "Harbor", kind: "place", speaks: false },
+    maeve: { name: "Maeve", kind: "human", speaks: true, voice: { ...locked, status: "candidate" } },
+    gull: { name: "The Gull", kind: "animal", speaks: true, silent: true, voice: null },
+  };
+  const indexWithVoiceless = { version: 1, cast: { ...index.cast, ...VOICELESS } };
+  it("flags a tag that resolves to an entry that does not speak, or has no LOCKED voice, with the entry's own name", () => {
+    expect(scriptFindings('[HARBOR] "a"\n\n[maeve] "b"\n\n[GULL] "c"\n', indexWithVoiceless, [], presets)).toEqual([
+      { kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 },
+      { kind: "speaker", why: "no-voice", tag: "maeve", name: "Maeve", line: 3 },
+      { kind: "speaker", why: "no-voice", tag: "GULL", name: "The Gull", line: 5 },
+    ]);
+  });
+  it("a tag naming the narrator is a ready speaker", () => {
+    expect(scriptFindings('[NARRATOR] "a"\n', index, [], presets)).toEqual([]);
+  });
+  it("is silent about a tag the outline lists tagged speaks, under the entry's name or the tag's", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [{ name: "Johnny", tags: ["guest", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[HARBOR] "a"\n', indexWithVoiceless, [{ name: "Harbor", tags: ["location", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[GULL] "c"\n', indexWithVoiceless, [{ name: "The Gull", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+    expect(scriptFindings('[THE GULL] "c"\n', indexWithVoiceless, [{ name: "Gull", tags: ["recurring", "speaks"] }], presets)).toEqual([]);
+  });
+  it("is not silenced by an outline line without speaks, for either reason", () => {
+    expect(scriptFindings('[JOHNNY] "Hey."\n', index, [{ name: "Johnny", tags: ["guest"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 }]);
+    expect(scriptFindings('[HARBOR] "a"\n', indexWithVoiceless, [{ name: "Harbor", tags: ["location"] }], presets))
+      .toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
   });
   it("flags an unknown preset case-insensitively and names the table", () => {
     expect(scriptFindings('[VALE over BOMMS] "x"\n\n[VALE over comms] "y"\n', index, [], presets))
@@ -154,6 +183,12 @@ describe("withCastLine", () => {
     expect(once).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Johnny (guest, speaks)\n\n## Beats\n- one\n");
     expect(withCastLine(once, "Johnny")).toBe(once);
     expect(withCastLine(once, "JOHNNY")).toBe(once);
+  });
+  it("writes speaks into an existing line that lacks it, and leaves a line that has it alone", () => {
+    const outline = "# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location)\n\n## Beats\n- one\n";
+    expect(withCastLine(outline, "Harbor")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location, speaks)\n\n## Beats\n- one\n");
+    expect(withCastLine(outline, "Vale")).toBe(outline);
+    expect(withCastLine(outline, "HARBOR")).toBe(withCastLine(outline, "Harbor"));
   });
   it("creates the section at the end when the outline has none", () => {
     expect(withCastLine("# Outline\n\n## Beats\n- one\n", "Johnny")).toBe("# Outline\n\n## Beats\n- one\n\n## Cast\n- Johnny (guest, speaks)\n");
@@ -196,7 +231,7 @@ describe("GET /script-check and POST /cast-line", () => {
   it("lists the script's unknown speakers and presets at the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n\n[VALE over BOMMS] "x"\n');
     expect(await findings(app)).toEqual([
-      { kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 1 },
+      { kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 1 },
       { kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] },
     ]);
   });
@@ -206,6 +241,13 @@ describe("GET /script-check and POST /cast-line", () => {
     expect(await findings((await atScriptGate(script, { noIndex: true })).app)).toEqual([]);
     const malformed = JSON.stringify({ version: 1, cast: { ...CAST, broken: null } });
     expect(await findings((await atScriptGate(script, { rawIndex: malformed })).app)).toEqual([]);
+  });
+  it("flags a tag that resolves to a voiceless entry, and Add writes speaks into its existing outline line", async () => {
+    const { root, app } = await atScriptGate('[HARBOR] "The tide is in."\n\n[WARDEN] "Late."\n', { outline: "# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location)\n" });
+    expect(await findings(app)).toEqual([{ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 }]);
+    expect((await postName(app, { name: "Harbor" })).status).toBe(200);
+    expect(await readFile(path.join(root, OUTLINE), "utf8")).toBe("# Outline\n\n## Cast\n- Vale (lead, speaks)\n- Harbor (location, speaks)\n");
+    expect(await findings(app)).toEqual([]);
   });
   it("answers an empty list when the open gate is not the script gate", async () => {
     const { app } = await atScriptGate('[JOHNNY] "Hey guys!"\n', { events: [STARTED, gateOpen("outline-gate")] });

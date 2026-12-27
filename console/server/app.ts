@@ -1323,12 +1323,14 @@ export function createApp(
     return c.json(await scriptCheck(c.get("ctx"), c.get("store"), checked.id, checked.run));
   });
 
-  /** "Add this character": appends `- <name> (guest, speaks)` to the episode outline's `## Cast`.
+  /** "Add this character": declares `<name>` a speaker in the episode outline's `## Cast` through
+   *  `withCastLine` — a new `- <name> (guest, speaks)` line, or `, speaks` written into the line
+   *  that already names it (spec 2026-12-26 §5.7).
    *  This does not go through `editableArtifact`, whose fence admits only the open gate's own
    *  artifacts — at the script gate that is the script, not the outline. The outline is written
    *  from the script gate deliberately: the cast guard downstream reads exactly its `## Cast`
    *  section, so the line declared here is the line that lets the run through. The route's own
-   *  fences stand in for that one: the script gate only, one fixed file, one appended line. */
+   *  fences stand in for that one: the script gate only, one fixed file, one cast line. */
   app.post("/api/shows/:show/episodes/:id/runs/:run/cast-line", async (c) => {
     const ctx = c.get("ctx");
     const checked = checkIds(c);
@@ -1336,7 +1338,7 @@ export function createApp(
     const body = await readJsonBody(c);
     const name = body["name"];
     if (typeof name !== "string" || name.trim() === "") return c.json({ error: "name must be a non-empty string" }, 400);
-    // One line is appended, so a name may not carry a line break into the outline.
+    // One cast line is written, so a name may not carry a line break into the outline.
     if (/[\r\n]/.test(name)) return c.json({ error: "name must be one line" }, 400);
     const store = c.get("store");
     const gate = await gateView(ctx, store, checked.id, checked.run);

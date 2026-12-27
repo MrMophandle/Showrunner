@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { castKey, loadCastIndex, parseCastSection, slugName, voiceReady, type CastIndex } from "@showrunner/engine";
+import { castKey, loadCastIndex, parseCastSection, slugName, voiceReady, type CastIndex, type OutlineCastEntry } from "@showrunner/engine";
 import { gateView } from "./gates.js";
 import type { RunStore } from "./runs.js";
 import type { ShowContext } from "./show.js";
@@ -88,9 +88,9 @@ function orderedSpeakers(index: CastIndex, audio: Record<string, unknown>): Scri
   return [...out, ...rest];
 }
 
-/** The script-gate check (spec 2026-12-26 §5.7): the speakers and presets the script names that the
- *  show does not know, asked about at the open script gate rather than failing the run later at the
- *  manifest step. */
+/** The script-gate check (spec 2026-12-26 §5.7): the speakers the script names that are not ready
+ *  to be voiced, and the presets the script names that the show does not know, asked about at the
+ *  open script gate rather than failing the run later at the manifest step. */
 
 const MARK = /^\[([^\]]+)\]/;
 /** ` over ` between the tag and the preset, or a trailing ` over` with nothing after it: the
@@ -124,19 +124,33 @@ export function scriptTags(script: string): { tag: string; preset?: string; line
  *  speakers nor presets: treating it as knowing nobody would flag every recurring character, and
  *  `refs-ready` stops the run on the bad index anyway.
  *
- *  A speaker is known when the cast index resolves the tag (the same `castKey` the manifest step
- *  uses) or the outline's `## Cast` lists it: that section is what the downstream cast guard reads,
- *  so a name added there from this gate is declared for the episode and must stop being asked
- *  about. A preset is known when some `audio.fxPresets` key equals it ignoring case. One speaker
- *  finding and one preset finding at most per mark, speaker first. */
-export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: string[], presets: Record<string, string>): ScriptFinding[] {
+ *  A speaker is ready when the cast index resolves the tag (the same `castKey` the manifest step
+ *  uses) to an entry that speaks and whose voice is LOCKED (`voiceReady`, the legend's own rule in
+ *  spec §5.6). A tag that is not ready is a finding: `"no-entry"` when the index resolves nothing,
+ *  named by the tag in title case, and `"no-voice"` when the index resolves an entry that does not
+ *  speak or has no LOCKED voice, named by the entry's display name so that "Add" writes the name
+ *  the index knows (ruling R-08, spec §5.7).
+ *
+ *  Either finding is silenced when the outline's `## Cast` lists the tag, or the resolved entry's
+ *  name, on a line tagged `speaks` (by `slugName` equality). That section is what the downstream
+ *  cast guard reads, and a `speaks` line makes the guard stop for the voice, which is the designed
+ *  route. An outline line without `speaks` silences nothing, because the guard then demands no
+ *  voice and the run would still fail at tts-script. A preset is known when some `audio.fxPresets`
+ *  key equals it ignoring case. One speaker finding and one preset finding at most per mark,
+ *  speaker first. */
+export function scriptFindings(script: string, index: CastIndex | undefined, outlineCast: OutlineCastEntry[], presets: Record<string, string>): ScriptFinding[] {
   if (index === undefined) return [];
-  const outlineSlugs = new Set(outlineCast.map(slugName));
+  const speaking = new Set(outlineCast.filter((e) => e.tags.includes("speaks")).map((e) => slugName(e.name)));
   const table = Object.keys(presets);
   const findings: ScriptFinding[] = [];
   for (const mark of scriptTags(script)) {
-    const known = castKey(index, mark.tag) !== undefined || outlineSlugs.has(slugName(mark.tag));
-    if (!known) findings.push({ kind: "speaker", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
+    const key = castKey(index, mark.tag);
+    const entry = key === undefined ? undefined : index.cast[key];
+    const declared = speaking.has(slugName(mark.tag)) || (entry !== undefined && speaking.has(slugName(entry.name)));
+    if (!declared) {
+      if (entry === undefined) findings.push({ kind: "speaker", why: "no-entry", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
+      else if (!(entry.speaks === true && voiceReady(entry))) findings.push({ kind: "speaker", why: "no-voice", tag: mark.tag, name: entry.name, line: mark.line });
+    }
     if (mark.preset !== undefined && !table.some((k) => k.toLowerCase() === mark.preset!.toLowerCase())) {
       findings.push({ kind: "preset", preset: mark.preset, tag: mark.tag, line: mark.line, presets: table });
     }
@@ -144,18 +158,32 @@ export function scriptFindings(script: string, index: CastIndex | undefined, out
   return findings;
 }
 
-/** Appends `- <name> (guest, speaks)` to the outline's `## Cast` (created at the end when absent). Returns the new text. Idempotent on an already-listed name (by slugName). */
+/** Declares `name` a speaker in the outline's `## Cast` (spec §5.7) and returns the new text.
+ *  When no line of the section names it (by slugName), appends `- <name> (guest, speaks)`,
+ *  creating the section at the end of the outline when absent. When a line already names it
+ *  without `speaks` (`- Harbor (location)`), writes `, speaks` inside that line's parentheses
+ *  rather than adding a second line. A line that already carries `speaks` is left alone, so a
+ *  second call with the same name returns the outline unchanged. */
 export function withCastLine(outline: string, name: string): string {
   const slug = slugName(name);
-  if (parseCastSection(outline).entries.some((e) => slugName(e.name) === slug)) return outline;
-  const entry = `- ${name.trim()} (guest, speaks)`;
   const lines = outline.split("\n");
   const heading = lines.findIndex((l) => /^## Cast\b/.test(l));
+  const entry = `- ${name.trim()} (guest, speaks)`;
   if (heading === -1) return `${outline.replace(/\n*$/, "\n")}\n## Cast\n${entry}\n`;
-  // The section runs to the next heading of any level (as `parseCastSection` reads it) or EOF;
-  // the line goes after its last non-blank line, so the blank line before the next heading stays.
+  // The section runs to the next heading of any level (as `parseCastSection` reads it) or EOF.
   let end = lines.findIndex((l, i) => i > heading && /^#{1,6} /.test(l));
   if (end === -1) end = lines.length;
+  for (let i = heading + 1; i < end; i++) {
+    // Each line is parsed alone as a one-line section, so the match is `parseCastSection`'s own.
+    const listed = parseCastSection(`## Cast\n${lines[i]!}`).entries[0];
+    if (listed === undefined || slugName(listed.name) !== slug) continue;
+    if (listed.tags.includes("speaks")) return outline;
+    const line = lines[i]!;
+    const close = line.lastIndexOf(")");
+    lines[i] = `${line.slice(0, close)}, speaks${line.slice(close)}`;
+    return lines.join("\n");
+  }
+  // The new line goes after the section's last non-blank line, so the blank line before the next heading stays.
   let last = end - 1;
   while (last > heading && lines[last]!.trim() === "") last--;
   lines.splice(last + 1, 0, entry);
@@ -177,8 +205,8 @@ export async function scriptCheck(ctx: ShowContext, store: RunStore, episodeId: 
   const dir = path.join(ctx.showRoot, ctx.episodesDir, episodeId);
   let script: string;
   try { script = await readFile(path.join(dir, "script.md"), "utf8"); } catch { return { findings: [] }; }
-  let outlineCast: string[] = [];
-  try { outlineCast = parseCastSection(await readFile(path.join(dir, "outline.md"), "utf8")).entries.map((e) => e.name); } catch { /* no outline cast */ }
+  let outlineCast: OutlineCastEntry[] = [];
+  try { outlineCast = parseCastSection(await readFile(path.join(dir, "outline.md"), "utf8")).entries; } catch { /* no outline cast */ }
   let index: CastIndex | undefined;
   try { index = await loadCastIndex(ctx.showRoot, ctx.show); } catch { index = undefined; }
   const table = ctx.show.audio?.["fxPresets"];
