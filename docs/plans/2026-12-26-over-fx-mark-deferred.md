@@ -1,8 +1,8 @@
 # The `over` mark — rulings taken during execution, and what is deferred
 
-**Plan:** `docs/plans/2026-12-26-over-fx-mark.md`. **Spec:** `docs/specs/2026-12-26-over-fx-mark-design.md`. **Branches:** `over-fx-mark`, executed 2026-12-26 (PR #140), and `over-fx-followups`, executed 2026-12-26 and 2026-12-27 (`docs/plans/2026-12-26-over-fx-mark-followups.md`; rulings R-10 onward). This file is the durable record of the decisions the controller took while the plan ran, and of the items the reviews raised that this branch does not do. The SDD ledger they were first written in (`.superpowers/sdd/2026-12-26-over-fx-mark/progress.md`) is git-ignored scratch.
+**Plan:** `docs/plans/2026-12-26-over-fx-mark.md`. **Spec:** `docs/specs/2026-12-26-over-fx-mark-design.md`. **Branches:** `over-fx-mark`, executed 2026-12-26 (PR #140), and `over-fx-followups`, executed 2026-12-26 and 2026-12-27 (`docs/plans/2026-12-26-over-fx-mark-followups.md`; rulings R-10 to R-15), and `config-load-signals`, executed 2026-12-27 (`docs/plans/2026-12-27-config-load-signals.md`; rulings R-16 onward). This file is the durable record of the decisions the controller took while the plan ran, and of the items the reviews raised that this branch does not do. The SDD ledger they were first written in (`.superpowers/sdd/2026-12-26-over-fx-mark/progress.md`) is git-ignored scratch.
 
-## 1 · Rulings (R-00 … R-15)
+## 1 · Rulings (R-00 … R-19)
 
 - **R-00 (baseline).** The engine suite failed on main before this branch: `scripts/publish-kit.py:74` reads `publish.playlists` (PR #139) and the config row table had no row. Task 1 edits that table, so it added the row (`requiredBy: "none"`, default `{}`). An in-kind one-line fix, called out in its commit.
 - **R-01 (Task 3).** The legend's non-main speakers are sorted by **tag**, not by display name, so the alphabetical order is the order the reader sees (`[DOCK HAND PIM] [VALE] [WARDEN]`; by name "The Warden" would precede "Vale"). The spec said "alphabetically" without naming the key.
@@ -22,11 +22,18 @@
 - **R-14 (follow-ups, whole-branch review triage).** Of the eight minors the four task reviews deferred, two were fixed in the 2026-12-27 fix wave (a false comment on the `CONFIG` test fixture; the unanchored "every show so far" on `BEAT_SECONDS`) and six stay deferred (§2.2 and §2.3 below).
 - **R-15 (follow-ups, fix wave).** The fix wave's two commits were reworded by the controller to carry the session's standing `Co-Authored-By` trailer; the trees are identical to the fixer's commits, so no re-review of the rewording was needed.
 
+- **R-16 (config load signals, whole-branch review).** The reviewer's two Minors were fixed in one wave although it said "ready to merge": `tools/test/config.test.ts` asserts `loaded.warnings` is `[]` after the scaffold is loaded, because that test's refusal path was the only guard against a bad note in the template show and the loader no longer refuses; and `.marks-legend > p` gets the box's own margin. Cost if wrong: one fixer and one re-review seat.
+- **R-17 (config load signals).** The setup worker (`console/worker/setup.ts`, the bible interview) loads the config but does **not** write `ShowConfig.warnings` to its log; the interview pipeline reads no preset table, and spec §5.2's "the run's worker log" means the episode worker. Deferred (§2.2). Cost if wrong: a template-show warning unseen during a bible interview.
+- **R-18 (config load signals).** `scriptCheck` keeps the config `notices` when the cast index cannot be read, because that path passes `index: undefined` rather than returning early; spec §5.7's "`[]` on every early return" does not cover it and carrying the notices is the more useful behaviour. Cost if wrong: none.
+- **R-19 (config load signals, Task 2 quiz).** The catch around `scriptFindings` in `scriptCheck`, which runs after the config read, also answers `notices: []`, as spec §5.7 says for every early return; the lost notice in that rare path (an index that makes the finder throw, R-05) is accepted for one rule. Cost if wrong: a fallback notice hidden while the cast index is unreadable.
+
 ## 2 · Deferred, with the reason
 
 ### 2.1 Rulings for Ryan, not taken here
 
-Two items from the follow-ups branch's whole-branch review of 2026-12-27, both spec requirements that the reviewer questioned and the controller did not change (R-13):
+None open. The two items this section held after the follow-ups branch (R-13) were ruled by Ryan on 2026-12-27 and built by `docs/plans/2026-12-27-config-load-signals.md`: a bad `fxPresetNotes` note is dropped with a warning, and a refused `showrunner.json` is named on the editor and Gate pages. Their text is kept below for the record.
+
+The two items as they stood before that ruling:
 
 - **A bad `fxPresetNotes` note refuses the whole show.** Spec §5.2 has the loader refuse `audio.fxPresetNotes.<NAME>` when the value is not a non-empty string, which stops console startup and every engine run over a table that only feeds a tooltip. The alternative is to drop the bad note with a warning and keep loading.
 - **A refused `showrunner.json` falls back silently.** Spec §5.6 has the legend and the script-gate check answer from the startup table when the file does not load, "never to an error". The showrunner who just added a preset then sees "not in audio.fxPresets" with no hint that the file was refused; the next run names the refusal. A quiet line such as "showrunner.json did not load; showing the table from startup" would need a spec amendment.
@@ -37,6 +44,11 @@ The two items this section held on 2026-12-26 (a voiceless cast entry passing th
 
 - Two cast entries that produce one tag ("The Warden" and "Warden" under different keys) list the tag twice in the legend; React keys on tag/preset name would warn. Harmless; untested.
 - With two index entries that slug alike, `castKey` returns the first match, so the script-gate check's outline line and tag could resolve to different keys (re-review of the 2026-12-27 fix wave). Theoretical; a built index does not file two entries under one slug.
+- The setup worker (`console/worker/setup.ts`) does not write `ShowConfig.warnings` to its log (R-17).
+- `console/test/worker.test.ts` asserts a loader warning is present in the worker log, not that it is written exactly once.
+- `console/src/pages/Edit.tsx` reads `marks.data?.notices` with an optional chain the type checker needs; `legend !== null` already implies `marks.data` is non-null.
+- The notice paragraphs on the Edit and Gate pages use the sentence as the React key; two identical sentences would warn. The fallback sentence and every loader warning start differently, so the texts cannot collide today.
+- No `scriptCheck` test pins a clean load's warnings or a fallback that carries startup warnings; the legend tests pin both through the shared `currentShow`.
 - `endsWith("script.md")` also matches `my-script.md` (spec-mandated rule).
 - The Add button is not disabled while its own POST is in flight; the route is idempotent, so a double click costs a second write and notice.
 - `cast-line` writes and publishes even when the outline text is unchanged.
@@ -60,3 +72,5 @@ The two items this section held on 2026-12-26 (a voiceless cast entry passing th
 - The widened leak regex also fails a capitalised editorial bracket in spoken prose (`[Laughs]`). Chosen on purpose; untested.
 - `engine/test/show-config.test.ts` does not pin that an array `fxPresetNotes` table is refused; the shared `isRecord` refuses arrays and the `fxPresets` test covers that path (follow-ups Task 3).
 - `tools/src/init/config.ts` has one comment line over the file's width (follow-ups Task 3).
+- `engine/src/show-config.ts`'s `ShowConfig.audio` doc comment says the loader validates "exactly one key" inside the group; `fxPresetNotes` is also materialised (and since 2026-12-27 warned on), so the comment undercounts.
+- `tools/src/init/init.ts` and `tools/src/bible-check.ts` load the config and print no `warnings`; spec §5.2 names only the worker log and the legend as the places a warning is shown.
