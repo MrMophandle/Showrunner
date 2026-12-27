@@ -1,6 +1,6 @@
 # The `over` mark: a per-line fx preset named in the script — design
 
-**Date:** 2026-12-26. **Status:** short design, awaiting Ryan's approval. **Size:** a small change (prompt law + one config key + one regex + one legend on the editor page), so this document is the whole design and there is no builder check. Amended 2026-12-26 with §5.6 at Ryan's request.
+**Date:** 2026-12-26. **Status:** approved by Ryan on 2026-12-26. **Size:** a small change (prompt law + one config key + one regex + one legend on the editor page), so this document is the whole design and there is no builder check. Amended 2026-12-26 with §5.6 at Ryan's request.
 
 ## 1 · Intent
 
@@ -51,13 +51,31 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 `showrunner.json` → `audio.fxPresets`: an object mapping a preset name to an ffmpeg `-af` filter chain. Registered in `engine/src/show-config.ts`'s row table with `requiredBy: "none"`, default `{}`, `readBy` the tts-script prompt through `{{show.audio.fxPresets}}` (`engine/src/prompt-template.ts`'s `renderValue` renders an object as indented JSON). The default must be filled in at config load so a show without the key still renders `{}` into the prompt rather than failing on a null hole.
 
-Seed value for Dead Light, Ryan's to tune by ear:
+Initial table for Dead Light, ruled by Ryan on 2026-12-26 ("include ALL of those"), every chain a seed to tune by ear. A preset is a channel or a room — how a line reaches the listener. A character's own treatment (Remo's and Vrask's translator chains) stays in the cast entry and the preset stacks on top of it (§5.3), so translator chains are never presets.
 
 ```json
-"fxPresets": { "COMMS": "highpass=f=400,lowpass=f=3000" }
+"fxPresets": {
+  "COMMS":    "highpass=f=400,lowpass=f=3000",
+  "SUIT":     "highpass=f=500,lowpass=f=2600,acompressor=threshold=-18dB:ratio=6,volume=3dB",
+  "PA":       "highpass=f=180,aecho=0.7:0.4:14|21:0.22|0.13",
+  "BULKHEAD": "lowpass=f=900,volume=-4dB",
+  "HALL":     "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000",
+  "LOG":      "highpass=f=300,lowpass=f=4000,acrusher=bits=10:mix=0.3",
+  "BREAKING": "highpass=f=500,lowpass=f=2500,tremolo=f=9:d=0.5"
+}
 ```
 
-That chain is the "Guild comms band" the voice registry records for ep07's bulletin voice and the only comms treatment the show has shipped.
+| Preset | What it is in the show |
+|---|---|
+| COMMS | ship-to-ship or dock link; the "Guild comms band" the voice registry records for ep07's bulletin voice |
+| SUIT | helmet radio, tighter and compressed like a voice-activated mic |
+| PA | the ship's own speakers — Cricket's existing chain, for a human voice where Cricket usually is |
+| BULKHEAD | heard through a hatch or a wall, muffled |
+| HALL | a big empty volume — a Vanished interior, a hold |
+| LOG | a played-back recording, slightly degraded |
+| BREAKING | a failing link, chopped and dropping out |
+
+The legend (§5.6) lists every preset in the table in this order, so all seven appear on the editor page from the first run. The template show (`tools/templates/`) ships the same seven chains under the same names, since none of them names the show.
 
 ### 5.3 What the tts-script prompt does with it
 
