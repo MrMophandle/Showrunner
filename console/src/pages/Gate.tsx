@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import type { GateArtifact, GateView } from "../../shared/types.js";
+import type { GateArtifact, GateView, ScriptCheck, ScriptFinding } from "../../shared/types.js";
 import { ApiError, editHref, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey, useTextApi } from "../api.js";
-import { composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
+import { NO_PRESETS_LINE, composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
 import { AudioSeek } from "../components/AudioSeek.js";
 import { AutoTextarea } from "../components/AutoTextarea.js";
 import { ContactSheet } from "../components/ContactSheet.js";
@@ -136,6 +136,52 @@ function TextArtifact({ url, json, label }: { url: string; json: boolean; label:
   );
 }
 
+/** The script-gate check's findings: for each, the sentence naming what the show does not know,
+ *  and the two ways out — "add this character" for a speaker (a `## Cast` line in the outline,
+ *  which is what the cast guard downstream reads) and "it's a typo" for either kind, which opens
+ *  the script's editor. A preset has no add: the preset table is the show's config, edited by
+ *  hand. The editor link asks before leaving typed notes behind, as the artifact's edit link does. */
+function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
+  findings: ScriptFinding[]; editTo: string | null; canAct: boolean; disabled: boolean; notes: string; onAdd: (name: string) => void;
+}) {
+  const typo = canAct && editTo !== null && (
+    <Link
+      to={editTo}
+      onClick={(e) => {
+        if (notes.trim() !== "" && !window.confirm("You have typed notes. Leave them behind and open the editor?")) e.preventDefault();
+      }}
+    >It's a typo — open the editor</Link>
+  );
+  return (
+    <section className="script-check" aria-label="Unknown names in the script">
+      {findings.map((f, i) => (
+        <div className="finding" key={`${f.kind}:${f.line}:${f.tag}:${i}`}>
+          {f.kind === "speaker" ? (
+            <>
+              <span>The script names [{f.tag}], who is not in the cast.</span>
+              {canAct && (
+                <button type="button" className="btn btn-small" disabled={disabled} onClick={() => { onAdd(f.name); }}>
+                  Add {f.name} to this episode's cast
+                </button>
+              )}
+              {typo}
+            </>
+          ) : (
+            <>
+              {/* An over mark with nothing after `over` carries `preset: ""` and names no preset. */}
+              <span>{f.preset === ""
+                ? `The script's over mark on [${f.tag}] names no preset.`
+                : `The script names preset ${f.preset}, which is not in audio.fxPresets.`}</span>
+              <span className="quiet">Presets: {f.presets.length === 0 ? NO_PRESETS_LINE : f.presets.join(", ")}</span>
+              {typo}
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function Gate() {
   const params = useParams();
   const showKey = useShowKey();
@@ -163,6 +209,11 @@ export function Gate() {
   // finds there changes, so one save refetches one pane and leaves the others alone.
   const [fileVersions, setFileVersions] = useState<Record<string, string>>({});
   const redirect = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The script-gate check (spec 2026-12-26 §5.7): the speakers and fx presets the script names that
+  // the show does not know, asked about here, before approval, rather than failing the run at the
+  // manifest step. Fetched at the script gate only; a null path is no request at all.
+  const isScriptGate = gate.data?.stepId === "script-gate";
+  const check = useApi<ScriptCheck>(isScriptGate ? `${base}/script-check` : null);
 
   useEffect(() => () => { if (redirect.current !== null) clearTimeout(redirect.current); }, []);
 
@@ -207,7 +258,12 @@ export function Gate() {
     if (message.type !== "run" && message.type !== "file") return;
     if (message.show !== showKey || message.episodeId !== episodeId || message.runId !== runId) return;
     if (message.type === "run") setChanged(true);
-    else setFileVersions((versions) => ({ ...versions, [message.path]: message.hash }));
+    else {
+      setFileVersions((versions) => ({ ...versions, [message.path]: message.hash }));
+      // A saved script may have fixed a typo or introduced one, and a saved outline may carry a
+      // cast line an "Add" from another tab wrote: either way the check is asked again.
+      if (isScriptGate && (message.path.endsWith("script.md") || message.path.endsWith("outline.md"))) check.refetch();
+    }
   });
 
   function applyFlags(next: Record<string, string>): void {
@@ -230,9 +286,28 @@ export function Gate() {
     gate.refetch();
   }
 
+  async function addCastLine(name: string): Promise<void> {
+    setError(null);
+    try {
+      await post(`${base}/cast-line`, { name });
+      check.refetch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function answer(approved: boolean): Promise<void> {
     const view = gate.data;
     if (view === null) return;
+    // Approval with findings standing is allowed — the operator may know better — but it is asked
+    // once, because each finding is a run that fails later at the manifest step. The check's last
+    // answer outlives a reload onto another gate (a null path keeps the old data), so it counts only
+    // while the gate on the page is the script gate.
+    const standing = isScriptGate ? (check.data?.findings.length ?? 0) : 0;
+    if (approved && standing > 0) {
+      const what = standing === 1 ? "1 unknown speaker or preset" : `${standing} unknown speakers or presets`;
+      if (!window.confirm(`The script still names ${what}. Approve anyway?`)) return;
+    }
     setBusy(approved ? "approve" : "reject");
     setError(null);
     setMoved(null);
@@ -419,6 +494,20 @@ export function Gate() {
           );
         })}
       </section>
+
+      {isScriptGate && check.data !== null && check.data.findings.length > 0 && (
+        <ScriptFindings
+          findings={check.data.findings}
+          editTo={(() => {
+            const script = view.artifacts.find((a) => a.kind === "markdown" && a.path.endsWith("script.md"));
+            return script === undefined ? null : editHref(showKey, episodeId, runId, script.path);
+          })()}
+          canAct={canAct}
+          disabled={busy !== null}
+          notes={notes}
+          onAdd={(name) => { void addCastLine(name); }}
+        />
+      )}
 
       {/* The checker's own flags, one line each, exactly as it printed them minus the WARN
           prefix: at the casting gate these are `validate-manifest`'s "worth a glance" lines —

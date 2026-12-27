@@ -103,6 +103,17 @@ export function buildShowConfig(id: ShowIdentity, cast: string[]): Record<string
       voiceRegistry: "Canon/voice-registry.md",
       qcRerenderCreditCap: 1000,
       castingLanguage: "en",
+      // A preset is a channel or a room (how a line reaches the listener), named by the script's
+      // [NAME over PRESET] mark; a character's own treatment lives in the cast entry and the preset stacks on it.
+      fxPresets: {
+        COMMS: "highpass=f=400,lowpass=f=3000",
+        SUIT: "highpass=f=500,lowpass=f=2600,acompressor=threshold=-18dB:ratio=6,volume=3dB",
+        PA: "highpass=f=180,aecho=0.7:0.4:14|21:0.22|0.13",
+        BULKHEAD: "lowpass=f=900,volume=-4dB",
+        HALL: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000",
+        LOG: "highpass=f=300,lowpass=f=4000,acrusher=bits=10:mix=0.3",
+        BREAKING: "highpass=f=500,lowpass=f=2500,tremolo=f=9:d=0.5",
+      },
     },
     // The one key of the cast group: where the show keeps its record of who has a sheet, a face
     // and a voice. Written explicitly though it is the engine's own default, so an author reading

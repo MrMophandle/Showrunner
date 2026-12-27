@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { FileRead, FileWritten } from "../../shared/types.js";
-import { ApiError, filePath, post, showHref, useApi, useConsole, useSSE, useShowKey } from "../api.js";
-import { readOnlyLine } from "../projections.js";
+import type { FileRead, FileWritten, ScriptMarks } from "../../shared/types.js";
+import { ApiError, filePath, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey } from "../api.js";
+import { readOnlyLine, scriptMarkLegend } from "../projections.js";
 import { Markdown } from "../components/Markdown.js";
 
 /** The editor for one markdown artifact of a run's open gate — the outline, the script, the image
@@ -48,6 +48,10 @@ export function Edit() {
   const api = filePath(showKey, episodeId, runId, showRelative);
   const gateHref = showHref(showKey, `/episodes/${encodeURIComponent(episodeId)}/runs/${encodeURIComponent(runId)}/gate`);
   const file = useApi<FileRead>(api);
+  /** Only a `script.md` carries speaker, `over`, beat and pause marks, so only a script asks for
+   *  the legend's data; every other file passes `null` and nothing is fetched. */
+  const isScript = showRelative.endsWith("script.md");
+  const marks = useApi<ScriptMarks>(isScript ? showPath(showKey, "/script-marks") : null);
 
   /** What is in the box. Null until the first read answers. */
   const [text, setText] = useState<string | null>(null);
@@ -158,6 +162,8 @@ export function Edit() {
   }
   if (text === null) return <p className="quiet">reading…</p>;
 
+  const legend = isScript && marks.data !== null ? scriptMarkLegend(marks.data) : null;
+
   const status = busy ? "saving…"
     : dirty ? "unsaved changes"
     : savedAt !== null ? `saved ${savedAt}`
@@ -189,6 +195,17 @@ export function Edit() {
         {file.error !== null && <span className="error-line">{file.error}</span>}
       </header>
       {readOnly && <p className="action-reason">{readOnlyLine(showKey, "this file is read here and edited where the show is writable")}</p>}
+      {/* The marks legend (spec §5.6): the show's own speaker tags, fx presets and pause range,
+          drawn only on a `script.md`. A marks fetch that failed draws nothing and says nothing —
+          the editor is not the legend's hostage, so the box fills from the file read either way. */}
+      {legend !== null && (
+        <details className="marks-legend" open aria-label="Marks">
+          <summary>Marks</summary>
+          <div className="marks-row"><span className="quiet">Marks</span>{legend.examples.map((e) => <code key={e}>{e}</code>)}<span className="quiet">({legend.pauseLine})</span></div>
+          <div className="marks-row"><span className="quiet">Speakers</span><code>untagged = narrator</code>{legend.speakers.map((s) => <code key={s}>{s}</code>)}</div>
+          <div className="marks-row"><span className="quiet">Presets</span>{legend.presets.length === 0 ? <span className="quiet">{legend.noPresetsLine}</span> : legend.presets.map((p) => <code key={p.label} title={p.title}>{p.label}</code>)}</div>
+        </details>
+      )}
       {conflict !== null && (
         <p className="editor-notice">
           {conflict}{" "}

@@ -62,11 +62,11 @@ cast "direction". Rules:
 - Every word of the script appears in exactly one segment, in order.
   (Scene headers like "## SCENE ONE" and the title card line are
   omitted — they are visual, not narrated.)
-- **AUTHORING MARKS — the script carries two kinds of square-bracket
-  mark, both stated in `## Script dialogue attribution` of
-  `Canon/pipeline-artifacts.md`. NEITHER IS EVER SPOKEN. Strip both from
-  every `text` field; a bracket mark reaching `text` is a defect, not a
-  reading.**
+- **AUTHORING MARKS — the script carries three kinds of square-bracket
+  mark, all stated in `## Script dialogue attribution` of
+  `Canon/pipeline-artifacts.md`. NONE OF THEM IS EVER SPOKEN. Strip all
+  three from every `text` field; a bracket mark reaching `text` is a
+  defect, not a reading.**
 
   **1. `[SPEAKER]` — dialogue attribution.** A paragraph beginning
   `[VALE]`, `[WARDEN]`, `[PIM]` or `[MAEVE]` names the speaker of the
@@ -98,6 +98,28 @@ cast "direction". Rules:
   not add your own [BEAT]s, and do not move one to a place you like
   better.** Your judgment still owns every gap the author did NOT
   mark.
+
+  **3. `[NAME over PRESET]` — a channel or a room for the quoted words.**
+  `[VALE over COMMS]` gives the paragraph's QUOTED words to Vale exactly
+  as `[VALE]` does, and in addition gives each of those quote segments an
+  `fx_override`: the speaker's own cast `fx` chain when the voice block
+  carries a non-empty one, then a comma, then the preset's chain — or
+  the preset's chain alone when the speaker has no fx. The character's
+  treatment comes first and the channel second, so a translator voice
+  over comms still sounds like a translator. Copy both chains VERBATIM;
+  never compose or edit a filter. Unquoted words in the paragraph stay
+  the narrator's and take no preset. Nothing persists: the next
+  paragraph, tagged or not, is clean. `over`, the name and the preset
+  are all matched without regard to case. The presets are the
+  show's, rendered here from `audio.fxPresets` in the show config:
+
+  {{show.audio.fxPresets}}
+
+  A preset named in the script and absent from that table is a HARD
+  ERROR — stop and report the paragraph and the name; never guess a
+  chain and never drop the mark silently. An empty table makes every
+  `over` mark a hard error. Strip the whole mark, `over` and preset
+  included, from `text` like every other mark.
 - gap_before per the gap table, for every gap the author did
   not mark: 0.05 quote->attribution, 0.15-0.2 same-speaker
   continuation, 0.35-0.4 speaker change, 0.6-0.7 new paragraph,
@@ -142,8 +164,8 @@ cast "direction". Rules:
   report in your summary, never a voice to design here.
 - A character whose cast entry sets fx to null keeps fx null. Her
   registers are DELIVERIES (see above), not fx chains. fx_override
-  remains available for physical spaces only (enclosed comms, a PA) per
-  scene context.
+  is written for an `over` mark (AUTHORING MARKS, item 3) and otherwise
+  for physical spaces only (enclosed comms, a PA) per scene context.
 
 ## Text normalization (manifest text only)
 - Qwen3 is LLM-based and reads most heteronyms correctly from context

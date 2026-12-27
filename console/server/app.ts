@@ -20,6 +20,7 @@ import {
 } from "./bible.js";
 import { CastingRefusal, auditionLines, castingNeeds, listTakes, openTake, readJobs, searchLibrary, slugFiled, startAudition, startCast, writeShortlist } from "./casting.js";
 import { slateRows } from "./slate.js";
+import { scriptCheck, scriptMarks, withCastLine } from "./script-marks.js";
 import { gateView } from "./gates.js";
 import { SHOW_KEY, readRegistry, registerShow } from "./registry.js";
 import { checkSetupRunId } from "../worker/setup.js";
@@ -1078,6 +1079,11 @@ export function createApp(
   // non-200 for a readable show, so the Board can treat any failure as an empty slate.
   app.get("/api/shows/:show/slate", async (c) => c.json(await slateRows(c.get("ctx"))));
 
+  // ── the script marks legend ───────────────────────────────────────────────────────────────
+  // Read-only: what the script editor's marks legend reads (`server/script-marks.ts`) — the cast
+  // tags, the fx presets and the pause range. Never non-200 for a readable show.
+  app.get("/api/shows/:show/script-marks", async (c) => c.json(await scriptMarks(c.get("ctx"))));
+
   // ── the bible ─────────────────────────────────────────────────────────────────────────────
   //
   // The New-show surface's read and write sides. Four things make this family different from the
@@ -1306,6 +1312,46 @@ export function createApp(
     if (hash === null) return c.json({ error: `${target.rel} could not be read back after the write` }, 500);
     store.publishFile(checked.id, checked.run, target.rel, hash);
     return c.json({ path: target.rel, hash, bytes } satisfies FileWritten);
+  });
+
+  /** The script-gate check (spec 2026-12-26 §5.7, `server/script-marks.ts`): the speakers and fx
+   *  presets the script names that the show does not know. Empty unless the open gate is the
+   *  script gate, so the page asks before approval rather than the manifest step failing later. */
+  app.get("/api/shows/:show/episodes/:id/runs/:run/script-check", async (c) => {
+    const checked = checkIds(c);
+    if (!checked.ok) return c.json({ error: checked.error }, 400);
+    return c.json(await scriptCheck(c.get("ctx"), c.get("store"), checked.id, checked.run));
+  });
+
+  /** "Add this character": appends `- <name> (guest, speaks)` to the episode outline's `## Cast`.
+   *  This does not go through `editableArtifact`, whose fence admits only the open gate's own
+   *  artifacts — at the script gate that is the script, not the outline. The outline is written
+   *  from the script gate deliberately: the cast guard downstream reads exactly its `## Cast`
+   *  section, so the line declared here is the line that lets the run through. The route's own
+   *  fences stand in for that one: the script gate only, one fixed file, one appended line. */
+  app.post("/api/shows/:show/episodes/:id/runs/:run/cast-line", async (c) => {
+    const ctx = c.get("ctx");
+    const checked = checkIds(c);
+    if (!checked.ok) return c.json({ error: checked.error }, 400);
+    const body = await readJsonBody(c);
+    const name = body["name"];
+    if (typeof name !== "string" || name.trim() === "") return c.json({ error: "name must be a non-empty string" }, 400);
+    // One line is appended, so a name may not carry a line break into the outline.
+    if (/[\r\n]/.test(name)) return c.json({ error: "name must be one line" }, 400);
+    const store = c.get("store");
+    const gate = await gateView(ctx, store, checked.id, checked.run);
+    if (gate === undefined || gate.stepId !== "script-gate") return c.json({ error: "a cast line is added from the script gate only" }, 403);
+    const held = await readLock(ctx, checked.id, checked.run);
+    if (held?.alive === true) return c.json({ error: `run ${checked.run} is held by pid ${held.pid}` }, 409);
+    const abs = path.join(ctx.showRoot, ctx.episodesDir, checked.id, "outline.md");
+    const rel = path.relative(ctx.showRoot, abs).split(path.sep).join("/");
+    let text: string;
+    try { text = await readFile(abs, "utf8"); } catch { return c.json({ error: `${rel} does not exist` }, 404); }
+    const bytes = await writeAtomically(abs, withCastLine(text, name));
+    const hash = await hashFile(abs);
+    if (hash === null) return c.json({ error: `${rel} could not be read back after the write` }, 500);
+    store.publishFile(checked.id, checked.run, rel, hash);
+    return c.json({ path: rel, hash, bytes } satisfies FileWritten);
   });
 
   /** The run's raw log, as a download: the file to attach to a bug report. */

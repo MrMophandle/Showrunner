@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { GateView } from "../../shared/types.js";
+import type { GateView, ScriptFinding } from "../../shared/types.js";
 import { ConsoleContext, type ConsoleData } from "../../src/api.js";
 import { Gate } from "../../src/pages/Gate.js";
+import { NO_PRESETS_LINE } from "../../src/projections.js";
 
 /** The Gate page's order, rendered (Ryan's ruling, 2026-10-15, at the s02e01 script gate).
  *
@@ -162,9 +163,17 @@ const disk = { script: SCRIPT_LINE };
  *  a later gate would redo on the real pipeline. */
 const GO_BACK_PREVIEW = { ok: true, reset: ["publish-copy", "tts-script"], crossedGates: ["casting-gate"], agents: ["publish-copy", "tts-script"], sweeps: ["tts-generate", "audio-mix"] };
 
+/** What the script-check route answers at this moment: mutable, like `disk`, so a test can clear
+ *  the findings between the page's first read and its refetch. Reset in `beforeEach` rather than in
+ *  `stubFetch`, because each test sets it before `mount` and `mount` is what calls `stubFetch`. */
+let findings: ScriptFinding[] = [];
+const CHECK_SUFFIX = `/runs/${RUN_ID}/script-check`;
+
 function stubFetch(view: GateView) {
   const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith(CHECK_SUFFIX)) return new Response(JSON.stringify({ findings }), { status: 200 });
+    if (url.endsWith("/cast-line") && init?.method === "POST") return new Response(JSON.stringify({ path: "Episodes/s02e01/outline.md", hash: "c".repeat(64), bytes: 1 }), { status: 200 });
     if (url.endsWith("/go-back") && init?.method === "POST") return new Response(JSON.stringify({ runId: RUN_ID, pid: 4242, reset: [], crossedGates: [], agents: [] }), { status: 200 });
     if (url.includes("/go-back?to=")) return new Response(JSON.stringify(GO_BACK_PREVIEW), { status: 200 });
     if (url.endsWith("/gate") && init?.method === "POST") return new Response(JSON.stringify({ runId: RUN_ID, pid: 4242 }), { status: 200 });
@@ -216,6 +225,7 @@ function positionOf(container: HTMLElement, text: string): number {
 
 beforeEach(() => {
   disk.script = SCRIPT_LINE;
+  findings = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
 
@@ -577,5 +587,110 @@ describe("the script gate's runtime estimate", () => {
     mount(gateView());
     expect(await screen.findByText("0 words")).toBeInTheDocument();
     expect(screen.queryByText(/min of audio/)).toBeNull();
+  });
+});
+
+describe("the script-gate check", () => {
+  /** Every POST the page sent to a url ending in `suffix`, as parsed bodies. */
+  const postsTo = (fetchMock: ReturnType<typeof stubFetch>, suffix: string) =>
+    fetchMock.mock.calls
+      .filter((call) => String(call[0]).endsWith(suffix) && call[1]?.method === "POST")
+      .map((call) => JSON.parse(String(call[1]?.body)) as Record<string, unknown>);
+  /** A `file` notice for this run's script, as the store publishes one after an editor save. */
+  const fileNotice = (hash: string) => ({ type: "file", show: "harbor", episodeId: "s02e01", runId: RUN_ID, path: SCRIPT_PATH, hash });
+
+  it("asks about an unknown speaker at the script gate, and 'Add' posts the name then refetches the check", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    const { fetchMock } = mount(gateView());
+    expect(await screen.findByText(/The script names \[JOHNNY\], who is not in the cast/)).toBeInTheDocument();
+    findings = [];
+    fireEvent.click(screen.getByRole("button", { name: "Add Johnny to this episode's cast" }));
+    await waitFor(() => expect(postsTo(fetchMock, "/cast-line")).toEqual([{ name: "Johnny" }]));
+    await waitFor(() => expect(screen.queryByText(/who is not in the cast/)).toBeNull());
+  });
+  it("names the presets for an unknown preset and offers only the editor", async () => {
+    findings = [{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] }];
+    mount(gateView());
+    expect(await screen.findByText(/The script names preset BOMMS, which is not in audio\.fxPresets/)).toBeInTheDocument();
+    expect(screen.getByText("Presets: COMMS, HALL")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+    expect(screen.getByRole("link", { name: "It's a typo — open the editor" })).toHaveAttribute("href", EDIT_HREF);
+  });
+  it("names no preset for an over mark that names none, followed by the table", async () => {
+    findings = [{ kind: "preset", preset: "", tag: "VALE", line: 3, presets: ["COMMS", "HALL"] }];
+    mount(gateView());
+    expect(await screen.findByText("The script's over mark on [VALE] names no preset.")).toBeInTheDocument();
+    expect(screen.getByText("Presets: COMMS, HALL")).toBeInTheDocument();
+  });
+  it("says the table is empty, in the legend's own words, when the show defines no presets", async () => {
+    findings = [{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 3, presets: [] }];
+    mount(gateView());
+    await screen.findByText(/The script names preset BOMMS/);
+    expect(screen.getByText(`Presets: ${NO_PRESETS_LINE}`)).toBeInTheDocument();
+  });
+  it("refetches the check when the outline is saved, as an Add from another tab does", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    mount(gateView());
+    await screen.findByText(/\[JOHNNY\]/);
+    findings = [];
+    deliver({ type: "file", show: "harbor", episodeId: "s02e01", runId: RUN_ID, path: "Episodes/s02e01/outline.md", hash: "e".repeat(64) });
+    await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+  });
+  it("does not ask from stale findings once a reload has moved the page off the script gate", async () => {
+    // The check's last answer survives a path that turns null, so the confirm must count findings
+    // only while the gate on the page is the script gate.
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const view = gateView();
+    const { fetchMock } = mount(view);
+    await screen.findByText(/\[JOHNNY\]/);
+    deliver({ type: "run", show: "harbor", episodeId: "s02e01", runId: RUN_ID, offset: 1 });
+    view.stepId = "outline-gate";   // what the /gate stub answers from here on
+    fireEvent.click(await screen.findByRole("button", { name: "reload the gate" }));
+    await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    await waitFor(() => expect(postsTo(fetchMock, "/gate")).toHaveLength(1));
+    expect(postsTo(fetchMock, "/gate")[0]).toMatchObject({ stepId: "outline-gate", approved: true });
+    expect(confirm).not.toHaveBeenCalled();
+  });
+  it("refetches the check when the script is saved", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    mount(gateView());
+    await screen.findByText(/\[JOHNNY\]/);
+    findings = [];
+    deliver(fileNotice("d".repeat(64)));
+    await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
+  });
+  it("asks once before approving with findings standing, and does not post when the answer is no", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { fetchMock } = mount(gateView());
+    await screen.findByText(/\[JOHNNY\]/);
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledWith("The script still names 1 unknown speaker or preset. Approve anyway?");
+    expect(postsTo(fetchMock, "/gate")).toEqual([]);
+  });
+  it("counts in the plural when more than one finding stands", async () => {
+    findings = [
+      { kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 },
+      { kind: "preset", preset: "BOMMS", tag: "JOHNNY", line: 12, presets: ["COMMS", "HALL"] },
+    ];
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    mount(gateView());
+    await screen.findByText(/\[JOHNNY\]/);
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    expect(window.confirm).toHaveBeenCalledWith("The script still names 2 unknown speakers or presets. Approve anyway?");
+  });
+  it("asks nothing at a gate that is not the script gate", async () => {
+    findings = [{ kind: "speaker", tag: "JOHNNY", name: "Johnny", line: 12 }];
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { fetchMock } = mount(gateView({ stepId: "outline-gate", artifacts: [{ kind: "markdown", label: "script.md", path: SCRIPT_PATH, url: SCRIPT_URL }] }));
+    await screen.findByText(SCRIPT_LINE);
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    await waitFor(() => expect(postsTo(fetchMock, "/gate")).toHaveLength(1));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull();
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).endsWith(CHECK_SUFFIX))).toBe(false);
   });
 });

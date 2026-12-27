@@ -100,6 +100,18 @@ describe("buildShowConfig: the values derived from the identity", () => {
     expect(at(buildShowConfig(identity, []), "audio.mainCast")).toEqual(["narrator"]);
   });
 
+  it("ships the seven house fx presets under audio.fxPresets, in the spec's order", () => {
+    expect(Object.entries(at(config, "audio.fxPresets") as Record<string, string>)).toEqual([
+      ["COMMS", "highpass=f=400,lowpass=f=3000"],
+      ["SUIT", "highpass=f=500,lowpass=f=2600,acompressor=threshold=-18dB:ratio=6,volume=3dB"],
+      ["PA", "highpass=f=180,aecho=0.7:0.4:14|21:0.22|0.13"],
+      ["BULKHEAD", "lowpass=f=900,volume=-4dB"],
+      ["HALL", "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000"],
+      ["LOG", "highpass=f=300,lowpass=f=4000,acrusher=bits=10:mix=0.3"],
+      ["BREAKING", "highpass=f=500,lowpass=f=2500,tremolo=f=9:d=0.5"],
+    ]);
+  });
+
   it("leaves the keys a new show cannot know empty rather than inheriting another show's", () => {
     expect(at(config, "publish.playlistUrl")).toBe("");
     expect(at(config, "publish.tags")).toBe("");

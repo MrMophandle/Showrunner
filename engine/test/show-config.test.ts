@@ -73,6 +73,29 @@ describe("loadShowConfig", () => {
     await expect(loadShowConfig(await root({ ...good, agents: 65 }))).rejects.toThrow(/agents/);
   });
 
+  it("materialises audio.fxPresets as {} when the audio block is absent, keeps a configured table, and refuses a bad one by name", async () => {
+    // The tts-script prompt renders {{show.audio.fxPresets}}, and prompt-template refuses a null
+    // hole, so the loader answers {} rather than leaving the key absent (spec 2026-12-26 §5.2).
+    expect((await loadShowConfig(await root(good))).audio?.["fxPresets"]).toEqual({});
+    expect((await loadShowConfig(await root({ ...good, audio: { sampleRate: 24000 } }))).audio?.["fxPresets"]).toEqual({});
+    const table = { COMMS: "highpass=f=400,lowpass=f=3000", HALL: "aecho=0.8:0.88:60|120:0.4|0.25,lowpass=f=6000" };
+    const cfg = await loadShowConfig(await root({ ...good, audio: { fxPresets: table } }));
+    expect(cfg.audio?.["fxPresets"]).toEqual(table);
+    // The rest of the audio bag is untouched by the materialisation.
+    expect((await loadShowConfig(await root({ ...good, audio: { sampleRate: 24000, fxPresets: table } }))).audio?.["sampleRate"]).toBe(24000);
+    for (const bad of [3, null, "", true, ["x"]]) {
+      const dir = await root({ ...good, audio: { fxPresets: { COMMS: bad } } });
+      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(ShowConfigError);
+      await expect(loadShowConfig(dir), JSON.stringify(bad)).rejects.toThrow(/audio\.fxPresets\.COMMS/);
+    }
+    // A table that is not an object is refused by the table's name.
+    await expect(loadShowConfig(await root({ ...good, audio: { fxPresets: "COMMS" } }))).rejects.toThrow(/audio\.fxPresets/);
+    await expect(loadShowConfig(await root({ ...good, audio: { fxPresets: ["COMMS"] } }))).rejects.toThrow(/audio\.fxPresets/);
+  });
+  it("carries an audio.fxPresets row defaulted to {}", () => {
+    expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.fxPresets")?.default).toEqual({});
+  });
+
   it("audio.castingLanguage defaults to en and audio.guestRefsDir is gone", async () => {
     await loadShowConfig(await root(good));
     expect(SHOW_CONFIG_KEYS.find((k) => k.path === "audio.castingLanguage")?.default).toBe("en");

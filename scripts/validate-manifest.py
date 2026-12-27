@@ -95,8 +95,11 @@ def main():
         # the listener hears the bracket and the speaker name spoken. ep10 came
         # through clean only because the agent inferred the convention before the
         # prompt taught it, which is luck, not a guarantee. This is the check that
-        # makes it one.
-        if re.search(r"\[(?:[A-Z][A-Z0-9 _-]*|BEAT|PAUSE\b[^\]]*)\]", s["text"]):
+        # makes it one. The script's three mark kinds all open with a capital
+        # letter -- [SPEAKER], [SPEAKER over PRESET], [BEAT]/[PAUSE n] -- so any
+        # bracket that opens with one is a mark. The old all-caps class let an
+        # `over` mark through because `over` is lowercase (spec 2026-12-26 §5.4).
+        if re.search(r"\[[A-Z][^\]]*\]", s["text"]):
             fails.append(f"authoring mark leaked into spoken text at i={i}: {s['text'][:60]!r}")
         # The title-card ceiling and the scene-transition ceiling are the show's
         # (audio.titleCardGapMaxSeconds, audio.sceneTransitionGapMaxSeconds); the second carries

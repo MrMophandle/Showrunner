@@ -79,6 +79,40 @@ attribution in prose while drafting, and the manifest stage stops inferring.
 The prose is unchanged in voice — the tags sit outside the sentences and strip
 cleanly.
 
+### Channel and room presets — `[NAME over PRESET]`
+
+The same bracket family again, for a line that reaches the listener through
+something — a comms link, a hall, a wall:
+
+```
+[VALE over COMMS] "The tide is turning."
+```
+
+**The whole rule:**
+- `[NAME over PRESET]` gives the paragraph's QUOTED words to `NAME` exactly as
+  `[NAME]` does, and plays them through the preset `PRESET`. `[NAME]` without
+  `over` is unchanged.
+- It governs only the quoted words of its own paragraph. Unquoted words in
+  that paragraph stay the narrator's and take no preset. Nothing persists: the
+  next paragraph, tagged or not, is clean.
+- `over`, the name and the preset are all matched without regard to case.
+  Names and presets are written in caps by convention.
+- The chains stack in one order: the speaker's own cast `fx` chain first, then
+  the preset's. A treated voice keeps its treatment — a translator voice over
+  comms still sounds like a translator. A speaker with no `fx` gets the
+  preset's chain alone.
+- The presets live in `audio.fxPresets` in `showrunner.json`, a table from a
+  preset name to an ffmpeg filter chain. A preset is a channel or a room; a
+  character's own treatment belongs in the cast entry, never in this table.
+- A preset the table does not know is a hard error at the manifest step: the
+  stage stops and names the paragraph and the preset, and never guesses a chain
+  or drops the mark. An empty table makes every `over` mark that error.
+- The script editor's "Marks" legend lists the table, so the names in use are
+  on the page where the script is written.
+
+The whole mark, `over` and preset included, is stripped from the spoken text
+like every other mark.
+
 ## Storage policy
 
 - **NEVER Git LFS.** A finished episode is hundreds of megabytes; git never holds it. `finalize-video.py` copies the final to the NAS, at `output.nasRoot` under the mount `output.nasMount`, named by `output.finalFilename` — that copy is where a finished episode lives, and the repository carries neither it nor a link to it. Browse the finals on the NAS. If you want a path inside the checkout that reaches them, make it yourself and gitignore it; no step creates one.

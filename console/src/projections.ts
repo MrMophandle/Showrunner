@@ -1,4 +1,4 @@
-import type { BibleRow, BibleState, EpisodeRow, RunStatus, RunView, ShowInfo, StepRow } from "../shared/types.js";
+import type { BibleRow, BibleState, EpisodeRow, RunStatus, RunView, ScriptMarks, ShowInfo, StepRow } from "../shared/types.js";
 
 /** The client's projections: every judgment the four surfaces make about the data the server
  *  hands them, as functions of their arguments and a clock the caller passes in.
@@ -930,4 +930,50 @@ export function goBackReady(input: { to: string; notes: string; preview: GoBackP
   if (input.preview === null) return { ok: false, reason: "reading what this would redo…" };
   if (!input.preview.ok) return { ok: false, reason: input.preview.error };
   return { ok: true };
+}
+
+/** The sentence shown in place of a preset list when the show's `audio.fxPresets` is empty. One
+ *  constant, because two surfaces print it — the script editor's marks legend and the script
+ *  gate's preset finding — and they must not drift apart. */
+export const NO_PRESETS_LINE = "none defined — add one to audio.fxPresets in showrunner.json";
+
+/** The script editor's marks legend, composed from the show's own `ScriptMarks` (spec §5.6). */
+export interface ScriptMarkLegend {
+  /** The example marks, in order: a plain tag, an `over` tag (absent when there are no presets), `[BEAT]`, `[PAUSE 2.0]`. */
+  examples: string[];
+  /** The speaker tags, bracketed, main cast first. Empty when the index gave none. */
+  speakers: string[];
+  /** One per preset: the name to show, and the chain for the title tooltip. */
+  presets: { label: string; title: string }[];
+  /** `pause 0.2–3.5 s` from the range. */
+  pauseLine: string;
+  /** The sentence shown in place of the presets when the table is empty. */
+  noPresetsLine: string;
+}
+
+/** The lines of the script editor's marks legend. The two example tags are the first two of the
+ *  main cast, in the list's order; a show whose index marks no one as main cast draws them from
+ *  the whole list instead. A show with one such speaker uses that one twice, and a show with no
+ *  speakers at all uses the placeholder `NAME`. The `over` example uses the first
+ *  preset and is left out when the show defines no presets, because there is then no preset for
+ *  it to name. */
+export function scriptMarkLegend(marks: ScriptMarks): ScriptMarkLegend {
+  const main = marks.speakers.filter((s) => s.main);
+  const pool = main.length > 0 ? main : marks.speakers;
+  const first = pool[0]?.tag ?? "NAME";
+  const second = pool[1]?.tag ?? first;
+  const preset = marks.presets[0];
+  const examples = [
+    `[${first}] "…"`,
+    ...(preset !== undefined ? [`[${second} over ${preset.name}] "…"`] : []),
+    "[BEAT]",
+    "[PAUSE 2.0]",
+  ];
+  return {
+    examples,
+    speakers: marks.speakers.map((s) => `[${s.tag}]`),
+    presets: marks.presets.map((p) => ({ label: p.name, title: p.chain })),
+    pauseLine: `pause ${marks.pauseRange[0]}–${marks.pauseRange[1]} s`,
+    noPresetsLine: NO_PRESETS_LINE,
+  };
 }

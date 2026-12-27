@@ -519,6 +519,25 @@ export interface FileRead { path: string; text: string; hash: string }
 /** The answer to a write: the hash of what is now on disk, which is the next write's `baseHash`. */
 export interface FileWritten { path: string; hash: string; bytes: number }
 
+/** What the script editor's marks legend is built from (spec 2026-12-26 §5.6): every cast entry a
+ *  `[TAG]` may name, the show's fx presets by name, and the authored-pause range. `tag` is the
+ *  entry's display name in caps — what the attribution law and the tts-script agent match on.
+ *  `main` marks a member of `audio.mainCast`, and the list is main cast first in config order,
+ *  then the rest by tag. The narrator is never listed: untagged means narrator. */
+export interface ScriptMarks {
+  speakers: { tag: string; name: string; main: boolean }[];
+  presets: { name: string; chain: string }[];
+  pauseRange: [number, number];
+}
+
+/** One thing the script names that the show does not know (spec 2026-12-26 §5.7). `line` is the
+ *  1-based line of the paragraph that carries the mark. A speaker finding resolves to no cast
+ *  entry and to no outline `## Cast` line; a preset finding names no key of `audio.fxPresets`. */
+export type ScriptFinding =
+  | { kind: "speaker"; tag: string; name: string; line: number }
+  | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
+export interface ScriptCheck { findings: ScriptFinding[] }
+
 /** Everything the Gate page draws: the question the gate is asking, the files it is asking about,
  *  and the evidence the pipeline gathered before it asked.
  *

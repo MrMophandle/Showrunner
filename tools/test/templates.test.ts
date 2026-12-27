@@ -398,6 +398,29 @@ describe("templates carry no history and no show", () => {
   });
 });
 
+describe("the attribution law and the tts-script prompt state the over mark alike", () => {
+  // Spec 2026-12-26 §5.1 and §5.3: the template show's law must carry the `[NAME over PRESET]` mark
+  // the prompt applies, and the two must agree that all three parts are matched without regard to case.
+  it("the template canon's attribution section carries the over subsection, its stacking order and its worked example", async () => {
+    const raw = await readFile(path.join(CANON, "pipeline-artifacts.md"), "utf8");
+    expect(raw.split("\n")).toContain("### Channel and room presets — `[NAME over PRESET]`");
+    const text = flat(raw);
+    expect(text).toContain('[VALE over COMMS] "The tide is turning."');
+    expect(text).toContain("`over`, the name and the preset are all matched without regard to case.");
+    expect(text).toContain("the speaker's own cast `fx` chain first, then the preset's");
+    expect(text).toContain("Nothing persists");
+    expect(text).toContain("`audio.fxPresets` in `showrunner.json`");
+    expect(text).toContain("a hard error at the manifest step");
+    expect(text).toContain("\"Marks\" legend");
+  });
+  it("the prompt cites all three marks to the law and matches all three parts without regard to case", async () => {
+    const text = flat(await promptText("tts-script"));
+    expect(text).toContain("all stated in `## Script dialogue attribution`");
+    expect(text).toContain("`over`, the name and the preset are all matched without regard to case.");
+    expect(text).not.toContain("`over` is lowercase");
+  });
+});
+
 describe("every interviewed bible template carries the status legend", () => {
   it("names RULED and DRAFT, because every law the interview writes is stamped DRAFT", async () => {
     // The plan's F-08: approval at a gate does not promote a DRAFT to RULED, an episode or the

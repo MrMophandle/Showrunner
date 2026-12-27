@@ -58,7 +58,8 @@
         "Maeve"
       ],
       "voiceRefsDir": "Production/voice-refs",
-      "voiceRegistry": "Canon/voice-registry.md"
+      "voiceRegistry": "Canon/voice-registry.md",
+      "fxPresets": {}
     },
     "visual": {
       "refs": "Canon/refs.json",
