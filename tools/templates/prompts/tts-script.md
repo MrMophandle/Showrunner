@@ -64,9 +64,9 @@ cast "direction". Rules:
   omitted — they are visual, not narrated.)
 - **AUTHORING MARKS — the script carries three kinds of square-bracket
   mark, both stated in `## Script dialogue attribution` of
-  `Canon/pipeline-artifacts.md`. NEITHER IS EVER SPOKEN. Strip both from
-  every `text` field; a bracket mark reaching `text` is a defect, not a
-  reading.**
+  `Canon/pipeline-artifacts.md`. NONE OF THEM IS EVER SPOKEN. Strip all
+  three from every `text` field; a bracket mark reaching `text` is a
+  defect, not a reading.**
 
   **1. `[SPEAKER]` — dialogue attribution.** A paragraph beginning
   `[VALE]`, `[WARDEN]`, `[PIM]` or `[MAEVE]` names the speaker of the
