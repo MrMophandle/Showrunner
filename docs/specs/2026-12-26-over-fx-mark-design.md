@@ -1,6 +1,6 @@
 # The `over` mark: a per-line fx preset named in the script — design
 
-**Date:** 2026-12-26. **Status:** short design, awaiting Ryan's approval. **Size:** a small change (prompt law + one config key + one regex), so this document is the whole design and there is no builder check.
+**Date:** 2026-12-26. **Status:** short design, awaiting Ryan's approval. **Size:** a small change (prompt law + one config key + one regex + one legend on the editor page), so this document is the whole design and there is no builder check. Amended 2026-12-26 with §5.6 at Ryan's request.
 
 ## 1 · Intent
 
@@ -12,6 +12,7 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 - **Goal:** the showrunner types `[NAME over PRESET]` and the rendered line carries the preset's filter, with no other change to his workflow.
 - **Goal:** a preset is defined once, by name, in the show's config, and the script never carries a filter string.
+- **Goal:** the script editor shows, at the top, a quick reference of the marks with the show's real cast tags and the real preset names, so the showrunner never has to remember or look them up (Ryan, 2026-12-26).
 - **Non-goal:** validating the mark before synthesis. Ryan chose the prompt-only build (§4) knowing a typo surfaces late; a validator is §4's approach B, deferred.
 - **Non-goal:** teaching the writer agents the mark. Ryan's words on 2026-12-26: "I'm less concerned about the writers using it. I wanted it for myself when I'm manually editing the script."
 - **Anti-goal:** a bracket mark reaching spoken text. The listener must never hear "Opha over comms".
@@ -20,7 +21,7 @@ This design adds one word to the mark. `[OPHA over COMMS] "Yes, it's grown."` ke
 
 - The mark family stays in square brackets, and no mark is ever spoken (`scripts/validate-manifest.py`'s leak check is the guarantee).
 - No show's name in `engine/`, `scripts/`, `render/`, `tools/`, `console/`; fixtures and the template prompt use Harbor Lights (Vale, the Warden, Pim, Maeve, Harbor).
-- The engine is not changed beyond registering one config key. Agent steps are never cached, so a changed preset is picked up on the next tts-script run without any invalidation work.
+- The engine is not changed beyond registering one config key. The console gains one read-only route and one block on the editor page. Agent steps are never cached, so a changed preset is picked up on the next tts-script run without any invalidation work.
 
 ## 4 · Approaches
 
@@ -75,8 +76,29 @@ Added to the AUTHORING MARKS section, in the show's `prompts/tts-script.md` (Dea
 
 `## Script dialogue attribution` in the show's `Canon/pipeline-artifacts.md` gains a short subsection "Channel and room presets — `[NAME over PRESET]`" stating §5.1 and pointing at `audio.fxPresets`, dated 2026-12-26. The show-side files (`prompts/tts-script.md`, `Canon/pipeline-artifacts.md`, `showrunner.json`) are a Dead Light commit; the engine-side files (template prompt, show-config row, validator regex and test, this spec) are a Showrunner pull request.
 
+### 5.6 The quick reference on the editor page
+
+**What the showrunner sees.** On the script editor (`console/src/pages/Edit.tsx`), under the header and above the text box, a compact block headed "Marks" with three parts, each one line that wraps:
+
+```
+Marks   [TRENT] "…"   [SARN over COMMS] "…"   [BEAT]   [PAUSE 2.0]  (pause 0.2–3.5 s)
+Speakers   [NARRATOR is untagged]  [SARN]  [SABLE]  [TRENT]  [OPHA]  [CRICKET]  [REMO]  [MUTE]  [ILVAREN]  [CORLIN ASHE] …
+Presets   COMMS
+```
+
+- The two example speaker tags are real: the first two names of the show's main cast after the narrator, so the examples read as the show's own. The preset in the example is the first preset in the table; with an empty table the second example is omitted and the Presets line reads "none defined — add one to audio.fxPresets in showrunner.json".
+- Speakers are every cast entry that speaks and carries a voice with a `voice_id`, main cast first in config order, then the rest alphabetically. A tag is the entry's display name in caps, which is what the attribution law and the tts-script agent match on. The narrator's reminder is the first item because "untagged means narrator" is the rule most often forgotten.
+- Each preset shows its name; its filter chain is in the `title` tooltip so the line stays short.
+- The block appears only when the edited file's show-relative path ends in `script.md`. The outline, the image sheet and the canon ledger carry no marks and get no block.
+- The block is a `<details open>` so it can be folded; it never scrolls with the text box.
+
+**Where the data comes from.** One new read-only route, `GET /api/shows/:show/script-marks`, answering `ScriptMarks` (new in `console/shared/types.ts`): `{ speakers: { tag: string; name: string; main: boolean }[]; presets: { name: string; chain: string }[]; pauseRange: [number, number] }`. The server builds it from the cast index through the engine's `engine/src/cast.ts` helpers, from `audio.mainCast`, `audio.fxPresets` and `audio.authoredPauseRangeSeconds` in the show config. A show whose cast index cannot be read answers `speakers: []`, and the page then shows only the marks and presets lines; the editor must never fail to open because the legend did.
+
+**Where the rendering logic lives.** The lines are composed by a pure helper in `console/src/projections.ts`, `scriptMarkLegend(marks: ScriptMarks): { examples: string[]; speakers: string[]; presets: { label: string; title: string }[]; pauseLine: string }`, unit-tested on Harbor Lights fixtures (Vale, the Warden, Pim, Maeve); the component only lays them out. One client test renders the editor on a `script.md` path with the route mocked and asserts the block is present with a Harbor Lights tag, and a second renders it on `outline.md` and asserts the block is absent.
+
 ## 6 · Left to the builder
 
 - Exact wording of the prompt paragraphs, within §5.3's rules.
 - How `show-config.ts` fills the `{}` default (follow the row table's existing pattern for defaulted keys).
 - The Dead Light commit's branch: Ryan's call at the time, since the show checkout is on an episode branch.
+- The legend's CSS: follow the editor's existing `editor-head` and `quiet` styles; no new colour.
