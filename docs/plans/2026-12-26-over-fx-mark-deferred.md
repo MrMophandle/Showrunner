@@ -1,8 +1,8 @@
 # The `over` mark — rulings taken during execution, and what is deferred
 
-**Plan:** `docs/plans/2026-12-26-over-fx-mark.md`. **Spec:** `docs/specs/2026-12-26-over-fx-mark-design.md`. **Branch:** `over-fx-mark`, executed 2026-12-26. This file is the durable record of the decisions the controller took while the plan ran, and of the items the reviews raised that this branch does not do. The SDD ledger they were first written in (`.superpowers/sdd/2026-12-26-over-fx-mark/progress.md`) is git-ignored scratch.
+**Plan:** `docs/plans/2026-12-26-over-fx-mark.md`. **Spec:** `docs/specs/2026-12-26-over-fx-mark-design.md`. **Branches:** `over-fx-mark`, executed 2026-12-26 (PR #140), and `over-fx-followups`, executed 2026-12-26 and 2026-12-27 (`docs/plans/2026-12-26-over-fx-mark-followups.md`; rulings R-10 onward). This file is the durable record of the decisions the controller took while the plan ran, and of the items the reviews raised that this branch does not do. The SDD ledger they were first written in (`.superpowers/sdd/2026-12-26-over-fx-mark/progress.md`) is git-ignored scratch.
 
-## 1 · Rulings (R-00 … R-09)
+## 1 · Rulings (R-00 … R-15)
 
 - **R-00 (baseline).** The engine suite failed on main before this branch: `scripts/publish-kit.py:74` reads `publish.playlists` (PR #139) and the config row table had no row. Task 1 edits that table, so it added the row (`requiredBy: "none"`, default `{}`). An in-kind one-line fix, called out in its commit.
 - **R-01 (Task 3).** The legend's non-main speakers are sorted by **tag**, not by display name, so the alphabetical order is the order the reader sees (`[DOCK HAND PIM] [VALE] [WARDEN]`; by name "The Warden" would precede "Vale"). The spec said "alphabetically" without naming the key.
@@ -15,15 +15,28 @@
 - **R-08 (Ryan, 2026-12-26 later: "yes flag it").** A tag that resolves to a cast entry with no usable voice **is a finding**. Before this ruling `[HARROW]` on Dead Light (a location entry) passed the script-gate check and failed the run at tts-script after the approval. The finding's `why` is `"no-voice"`, its sentence is "who is in the cast but has no LOCKED voice", and its Add button declares the entry speaks in the outline so the casting stop asks for the voice. Only an outline line tagged `speaks` silences either kind of speaker finding. Spec §5.7 amended; built by `docs/plans/2026-12-26-over-fx-mark-followups.md` Task 1.
 - **R-09 (Ryan, 2026-12-26 later: "re-read the table on each request").** The legend route and the script-gate check **read `showrunner.json` on every request** through the engine's `loadShowConfig`, falling back to the config loaded at startup when the file does not load. The rest of the console still reads the config once at startup. Spec §5.6 and §5.7 amended; built by the follow-ups plan's Task 2.
 
+- **R-10 (follow-ups, Task 3 baseline).** The tools suite failed on main before the follow-ups branch: the config row table carried `publish.playlists` (R-00) but the template show's `showrunner.json` in `tools/src/init/config.ts` had no such key, so "resolves every SHOW_CONFIG_KEYS path to a defined value" failed. The template's `publish` group gained `playlists: {}` as an in-kind fix (commit f51611f).
+- **R-11 (follow-ups, whole-branch review Minor 1).** A tag can reach a cast entry by its **index key** rather than its display name (the migration files "Dock Hand Pim" under `pim`). An outline `## Cast` line that resolves through `castKey` to the same entry now silences the finding when tagged `speaks`, and names the `no-voice` finding when not, so "Add" rewrites that line (`- Pim (recurring, speaks)`) instead of appending `- Dock Hand Pim (guest, speaks)` as a second line for one seat. This is the cast guard's own resolution rule. Spec §5.7 amended in the fix wave of 2026-12-27.
+- **R-12 (follow-ups, whole-branch review Minor 2).** The approve confirm at the script gate reads "The script still names N speaker(s) or preset(s) that is/are not ready. Approve anyway?" A voiceless entry is known to the show, so the older "unknown" was false for it. Spec §5.7 amended in the fix wave of 2026-12-27.
+- **R-13 (follow-ups, whole-branch review, declined items).** Two spec requirements the reviewer questioned are **not changed** on this branch and go to Ryan (§2.1 below): an empty or non-string `fxPresetNotes` note refuses the whole show at load (spec §5.2), and a `showrunner.json` that fails to load falls back to the startup table with no visible signal on the editor or the Gate page (spec §5.6, "never to an error").
+- **R-14 (follow-ups, whole-branch review triage).** Of the eight minors the four task reviews deferred, two were fixed in the 2026-12-27 fix wave (a false comment on the `CONFIG` test fixture; the unanchored "every show so far" on `BEAT_SECONDS`) and six stay deferred (§2.2 and §2.3 below).
+- **R-15 (follow-ups, fix wave).** The fix wave's two commits were reworded by the controller to carry the session's standing `Co-Authored-By` trailer; the trees are identical to the fixer's commits, so no re-review of the rewording was needed.
+
 ## 2 · Deferred, with the reason
 
 ### 2.1 Rulings for Ryan, not taken here
 
-None open. The two items this section held on 2026-12-26 (a voiceless cast entry passing the check; the config read once at startup) were ruled the same day and are R-08 and R-09 above.
+Two items from the follow-ups branch's whole-branch review of 2026-12-27, both spec requirements that the reviewer questioned and the controller did not change (R-13):
+
+- **A bad `fxPresetNotes` note refuses the whole show.** Spec §5.2 has the loader refuse `audio.fxPresetNotes.<NAME>` when the value is not a non-empty string, which stops console startup and every engine run over a table that only feeds a tooltip. The alternative is to drop the bad note with a warning and keep loading.
+- **A refused `showrunner.json` falls back silently.** Spec §5.6 has the legend and the script-gate check answer from the startup table when the file does not load, "never to an error". The showrunner who just added a preset then sees "not in audio.fxPresets" with no hint that the file was refused; the next run names the refusal. A quiet line such as "showrunner.json did not load; showing the table from startup" would need a spec amendment.
+
+The two items this section held on 2026-12-26 (a voiceless cast entry passing the check; the config read once at startup) were ruled the same day and are R-08 and R-09 above.
 
 ### 2.2 Console (deferred minors from the task reviews)
 
 - Two cast entries that produce one tag ("The Warden" and "Warden" under different keys) list the tag twice in the legend; React keys on tag/preset name would warn. Harmless; untested.
+- With two index entries that slug alike, `castKey` returns the first match, so the script-gate check's outline line and tag could resolve to different keys (re-review of the 2026-12-27 fix wave). Theoretical; a built index does not file two entries under one slug.
 - `endsWith("script.md")` also matches `my-script.md` (spec-mandated rule).
 - The Add button is not disabled while its own POST is in flight; the route is idempotent, so a double click costs a second write and notice.
 - `cast-line` writes and publishes even when the outline text is unchanged.
@@ -32,9 +45,18 @@ None open. The two items this section held on 2026-12-26 (a voiceless cast entry
 - `editTo` is computed by an IIFE inline in JSX.
 - `console/test/script-marks.test.ts` test title says "by name" where R-01 made it tag order.
 - The `script-marks.ts` module doc comment attaches to `DEFAULT_PAUSE_RANGE` rather than standing alone.
+- `console/src/pages/Gate.tsx` has one doc-comment line over the file's width (follow-ups Task 1).
+- No test pins `scriptCheck`'s fallback to the startup config when `showrunner.json` does not load; the `scriptMarks` fallback test covers the shared `currentShow` helper (follow-ups Task 2).
+- The plain-tag, over-tag and speaker-tag hover texts are asserted in the projection test but not on the rendered editor page; the page test pins `[BEAT]` and the COMMS preset, which proves the title attribute is bound (follow-ups Task 4).
+- `projections.ts`'s `tag()` and `name()` legend helpers could be one helper (follow-ups Task 4).
+- "Add" for a `no-voice` finding on an entry with no outline line appends `(guest, speaks)` even when the entry's `kind` is recurring; `build_seat` keeps the index's `kind`, so nothing downstream reads the wrong value (spec §5.7 wording).
+- An index entry with a LOCKED voice but `speaks: false` is reported as `no-voice`, Add writes `speaks` into the outline, and the Casting page then does not list it, so the quiet line "The casting stop will ask for the voice." would be wrong for that one case. `scripts/cast-index-build.py` sets `speaks` whenever a voice block exists, so a built index does not produce the state.
+- `currentShow` hands `loadCastIndex` the re-read config's `cast.index` while `castingNeeds` uses the startup config's; they disagree only if the cast index is moved while the console runs.
 
 ### 2.3 Engine, scripts, templates
 
 - `engine/test/show-config.test.ts` does not pin `fxPresets: null` as the whole table (the loader refuses it; untested).
 - `scripts/tests/test_validate_manifest.py` comment says "was read aloud" for the pre-fix behaviour; "would be read aloud" is clearer.
 - The widened leak regex also fails a capitalised editorial bracket in spoken prose (`[Laughs]`). Chosen on purpose; untested.
+- `engine/test/show-config.test.ts` does not pin that an array `fxPresetNotes` table is refused; the shared `isRecord` refuses arrays and the `fxPresets` test covers that path (follow-ups Task 3).
+- `tools/src/init/config.ts` has one comment line over the file's width (follow-ups Task 3).
