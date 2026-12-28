@@ -674,6 +674,29 @@ describe("the script-gate check", () => {
     deliver(fileNotice("d".repeat(64)));
     await waitFor(() => expect(screen.queryByText(/\[JOHNNY\]/)).toBeNull());
   });
+  it("shows one row per name with the paragraph count, and the confirm counts names", async () => {
+    findings = [1, 3, 5].map((line) => ({ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line }));
+    const { fetchMock } = mount(gateView());
+    expect(await screen.findByText("The script names [JOHNNY] in 3 paragraphs, and [JOHNNY] is not in the cast.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Add Johnny to this episode's cast" })).toHaveLength(1);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    expect(confirm).toHaveBeenCalledWith("The script still names 1 speaker or preset that is not ready. Approve anyway?");
+    expect(postsTo(fetchMock, "/gate")).toEqual([]);
+  });
+  it("names the entry a tag is part of, and offers no Add", async () => {
+    findings = [{ kind: "speaker", why: "no-entry", tag: "PIM", name: "Pim", line: 12, suggest: "Dock Hand Pim" }];
+    mount(gateView());
+    expect(await screen.findByText(/The script names \[PIM\], who is not in the cast/)).toBeInTheDocument();
+    expect(screen.getByText("The cast index has Dock Hand Pim: tag the full name, [DOCK HAND PIM].")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+    expect(screen.getByRole("link", { name: /open the editor/ })).toBeInTheDocument();
+  });
+  it("counts two paragraphs of one preset as one row, in the preset sentence", async () => {
+    findings = [{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 2, presets: ["COMMS"] }, { kind: "preset", preset: "bomms", tag: "PIM", line: 9, presets: ["COMMS"] }];
+    mount(gateView());
+    expect(await screen.findByText("The script names preset BOMMS in 2 paragraphs, and BOMMS is not in audio.fxPresets.")).toBeInTheDocument();
+  });
   it("asks once before approving with findings standing, and does not post when the answer is no", async () => {
     findings = [{ kind: "speaker", why: "no-entry", tag: "JOHNNY", name: "Johnny", line: 12 }];
     vi.spyOn(window, "confirm").mockReturnValue(false);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { GateArtifact, GateView, ScriptCheck, ScriptFinding } from "../../shared/types.js";
 import { ApiError, editHref, post, showHref, showPath, useApi, useConsole, useSSE, useShowKey, useTextApi } from "../api.js";
-import { NO_PRESETS_LINE, composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, type GoBackPreview } from "../projections.js";
+import { NO_PRESETS_LINE, composeNotesWithFlags, gateSummaryLine, goBackPreviewLines, goBackReady, readOnlyLine, standingFindings, type GoBackPreview } from "../projections.js";
 import { AudioSeek } from "../components/AudioSeek.js";
 import { AutoTextarea } from "../components/AutoTextarea.js";
 import { ContactSheet } from "../components/ContactSheet.js";
@@ -143,7 +143,11 @@ function TextArtifact({ url, json, label }: { url: string; json: boolean; label:
  *  (spec 2026-12-26 §5.7): a `"no-entry"` tag is "not in the cast"; a `"no-voice"` tag is "in the
  *  cast but has no LOCKED voice", with a quiet line saying the casting stop will ask for the voice,
  *  because the index entry exists and the click only declares that the entry speaks here. A
- *  preset has no add: the preset table is the show's config, edited by hand. The editor link asks before leaving typed notes behind, as the artifact's edit link does. */
+ *  preset has no add: the preset table is the show's config, edited by hand. The editor link asks before leaving typed notes behind, as the artifact's edit link does.
+ *  The findings are shown one row per name, not per paragraph (`standingFindings`, spec §5.7): a
+ *  row whose name stands in more than one paragraph says how many. A `"no-entry"` finding that
+ *  carries `suggest` names the one cast entry whose name ends with the tag's words, and offers no
+ *  Add, because the fix is to tag the full name in the script, which the editor link opens. */
 function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
   findings: ScriptFinding[]; editTo: string | null; canAct: boolean; disabled: boolean; notes: string; onAdd: (name: string) => void;
 }) {
@@ -157,19 +161,26 @@ function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
   );
   return (
     <section className="script-check" aria-label="Unknown names in the script">
-      {findings.map((f, i) => (
-        <div className="finding" key={`${f.kind}:${f.line}:${f.tag}:${i}`}>
+      {standingFindings(findings).map(({ finding: f, paragraphs }) => (
+        <div className="finding" key={`${f.kind}:${f.tag}:${f.kind === "preset" ? f.preset : ""}`}>
           {f.kind === "speaker" ? (
             <>
               {f.why === "no-voice" ? (
                 <>
-                  <span>The script names [{f.tag}], who is in the cast but has no LOCKED voice.</span>
+                  <span>{paragraphs > 1
+                    ? `The script names [${f.tag}] in ${paragraphs} paragraphs, and [${f.tag}] is in the cast but has no LOCKED voice.`
+                    : `The script names [${f.tag}], who is in the cast but has no LOCKED voice.`}</span>
                   <span className="quiet">The casting stop will ask for the voice.</span>
                 </>
               ) : (
-                <span>The script names [{f.tag}], who is not in the cast.</span>
+                <span>{paragraphs > 1
+                  ? `The script names [${f.tag}] in ${paragraphs} paragraphs, and [${f.tag}] is not in the cast.`
+                  : `The script names [${f.tag}], who is not in the cast.`}</span>
               )}
-              {canAct && (
+              {f.suggest !== undefined && (
+                <span className="quiet">The cast index has {f.suggest}: tag the full name, [{f.suggest.toUpperCase()}].</span>
+              )}
+              {canAct && f.suggest === undefined && (
                 <button type="button" className="btn btn-small" disabled={disabled} onClick={() => { onAdd(f.name); }}>
                   {f.why === "no-voice" ? `Add ${f.name} as a speaker in this episode's cast` : `Add ${f.name} to this episode's cast`}
                 </button>
@@ -180,8 +191,12 @@ function ScriptFindings({ findings, editTo, canAct, disabled, notes, onAdd }: {
             <>
               {/* An over mark with nothing after `over` carries `preset: ""` and names no preset. */}
               <span>{f.preset === ""
-                ? `The script's over mark on [${f.tag}] names no preset.`
-                : `The script names preset ${f.preset}, which is not in audio.fxPresets.`}</span>
+                ? (paragraphs > 1
+                  ? `The script's over marks on [${f.tag}] name no preset, in ${paragraphs} paragraphs.`
+                  : `The script's over mark on [${f.tag}] names no preset.`)
+                : (paragraphs > 1
+                  ? `The script names preset ${f.preset} in ${paragraphs} paragraphs, and ${f.preset} is not in audio.fxPresets.`
+                  : `The script names preset ${f.preset}, which is not in audio.fxPresets.`)}</span>
               <span className="quiet">Presets: {f.presets.length === 0 ? NO_PRESETS_LINE : f.presets.join(", ")}</span>
               {typo}
             </>
@@ -310,10 +325,11 @@ export function Gate() {
     const view = gate.data;
     if (view === null) return;
     // Approval with findings standing is allowed — the operator may know better — but it is asked
-    // once, because each finding is a run that fails later at the manifest step. The check's last
+    // once, because each finding is a run that fails later at the manifest step. The count is of
+    // names, the rows the page shows (`standingFindings`), not of paragraphs. The check's last
     // answer outlives a reload onto another gate (a null path keeps the old data), so it counts only
     // while the gate on the page is the script gate.
-    const standing = isScriptGate ? (check.data?.findings.length ?? 0) : 0;
+    const standing = isScriptGate ? standingFindings(check.data?.findings ?? []).length : 0;
     if (approved && standing > 0) {
       const what = standing === 1 ? "1 speaker or preset that is not ready" : `${standing} speakers or presets that are not ready`;
       if (!window.confirm(`The script still names ${what}. Approve anyway?`)) return;
