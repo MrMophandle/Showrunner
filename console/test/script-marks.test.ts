@@ -201,6 +201,29 @@ describe("scriptFindings", () => {
       { kind: "speaker", why: "no-voice", tag: "GULL", name: "The Gull", line: 5 },
     ]);
   });
+  it("suggests the one entry whose name ends with the tag's words, on a no-entry finding only", () => {
+    const withPim = { version: 1, cast: { ...index.cast, "dock-hand-pim": { name: "Dock Hand Pim", kind: "human", speaks: true, voice: locked } } };
+    expect(scriptFindings('[PIM] "a"\n\n[HAND PIM] "b"\n\n[DOCK] "c"\n', withPim, [], presets)).toEqual([
+      { kind: "speaker", why: "no-entry", tag: "PIM", name: "Pim", line: 1, suggest: "Dock Hand Pim" },
+      { kind: "speaker", why: "no-entry", tag: "HAND PIM", name: "Hand Pim", line: 3, suggest: "Dock Hand Pim" },
+      { kind: "speaker", why: "no-entry", tag: "DOCK", name: "Dock", line: 5 },
+    ]);
+    expect(scriptFindings('[DOCK] "c"\n', withPim, [], presets)[0]).not.toHaveProperty("suggest");
+  });
+  it("suggests nothing when two entries end with the tag", () => {
+    const twoPims = { version: 1, cast: { ...index.cast,
+      "dock-hand-pim": { name: "Dock Hand Pim", kind: "human", speaks: true, voice: locked },
+      "harbor-pim": { name: "Harbor Pim", kind: "human", speaks: true, voice: locked } } };
+    const [f] = scriptFindings('[PIM] "a"\n', twoPims, [], presets);
+    expect(f).toEqual({ kind: "speaker", why: "no-entry", tag: "PIM", name: "Pim", line: 1 });
+    expect(f).not.toHaveProperty("suggest");
+  });
+  it("a no-voice finding carries no suggest, even when another entry's name ends with the tag", () => {
+    const withPims = { version: 1, cast: { ...indexWithVoiceless.cast, "old-harbor": { name: "Old Harbor", kind: "place", speaks: false } } };
+    const [f] = scriptFindings('[HARBOR] "a"\n', withPims, [], presets);
+    expect(f).toEqual({ kind: "speaker", why: "no-voice", tag: "HARBOR", name: "Harbor", line: 1 });
+    expect(f).not.toHaveProperty("suggest");
+  });
   it("a tag naming the narrator is a ready speaker", () => {
     expect(scriptFindings('[NARRATOR] "a"\n', index, [], presets)).toEqual([]);
   });
