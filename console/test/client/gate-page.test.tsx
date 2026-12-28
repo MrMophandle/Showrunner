@@ -686,11 +686,15 @@ describe("the script-gate check", () => {
   });
   it("names the entry a tag is part of, and offers no Add", async () => {
     findings = [{ kind: "speaker", why: "no-entry", tag: "PIM", name: "Pim", line: 12, suggest: "Dock Hand Pim" }];
-    mount(gateView());
+    const { fetchMock } = mount(gateView());
     expect(await screen.findByText(/The script names \[PIM\], who is not in the cast/)).toBeInTheDocument();
     expect(screen.getByText("The cast index has Dock Hand Pim: tag the full name, [DOCK HAND PIM].")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
     expect(screen.getByRole("link", { name: /open the editor/ })).toBeInTheDocument();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(screen.getByRole("button", { name: "approve attempt 1" }));
+    expect(confirm).toHaveBeenCalledWith("The script still names 1 speaker or preset that is not ready. Approve anyway?");
+    expect(postsTo(fetchMock, "/gate")).toEqual([]);
   });
   it("counts two paragraphs of one preset as one row, in the preset sentence", async () => {
     findings = [{ kind: "preset", preset: "BOMMS", tag: "VALE", line: 2, presets: ["COMMS"] }, { kind: "preset", preset: "bomms", tag: "PIM", line: 9, presets: ["COMMS"] }];
