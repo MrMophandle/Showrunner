@@ -544,7 +544,11 @@ export interface ScriptMarks {
  *  voice (`name` is the entry's display name) — and that no outline `## Cast` line tagged
  *  `speaks` declares; a preset finding names no key of `audio.fxPresets`. */
 export type ScriptFinding =
-  | { kind: "speaker"; why: "no-entry" | "no-voice"; tag: string; name: string; line: number }
+  | { kind: "speaker"; why: "no-entry" | "no-voice"; tag: string; name: string; line: number;
+      /** On `"no-entry"` only: the name of the one index entry whose slugged name ends with the
+       *  tag's slug (`[PIM]` → "Dock Hand Pim"); absent when no entry or more than one does, and
+       *  never on `"no-voice"` (spec §5.7, 2026-12-28). A hint only; `castKey` is unchanged. */
+      suggest?: string }
   | { kind: "preset"; preset: string; tag: string; line: number; presets: string[] };
 export interface ScriptCheck {
   findings: ScriptFinding[];

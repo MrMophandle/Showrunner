@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { EpisodeRow, RunView, ScriptMarks, StepRow } from "../../shared/types.js";
+import type { EpisodeRow, RunView, ScriptFinding, ScriptMarks, StepRow } from "../../shared/types.js";
 import {
   STALL_MS, attentionRow, clip, composeNotesWithFlags, composeShotRejection, elapsed, firstLine, gateSummaryLine,
   iterationLabel, positionStep, progressLabel, quietRow, readOnlyLine, resetLabel, roundLabel,
   runSituation, safeHref, showLabel, showReadFailure, stageLabel, stallState, stalled, titleFor,
-  waitingNote, engineDrift, goBackReady, goBackPreviewLines, RENDERERS, scriptMarkLegend } from "../../src/projections.js";
+  waitingNote, engineDrift, goBackReady, goBackPreviewLines, RENDERERS, scriptMarkLegend, standingFindings } from "../../src/projections.js";
 
 /** The client's pure helpers. Every one of them is a function of its arguments and a clock the
  *  caller passes in, which is the whole reason they live outside the components: a stall label
@@ -792,6 +792,25 @@ describe("goBackPreviewLines", () => {
     expect(goBackPreviewLines({ ok: false, error: "no" })).toEqual([]);
     expect(goBackPreviewLines(null)).toEqual([]);
   });
+});
+
+describe("standingFindings", () => {
+  const sp = (tag: string, line: number): ScriptFinding => ({ kind: "speaker", why: "no-entry", tag, name: tag, line });
+  const pr = (tag: string, preset: string, line: number): ScriptFinding => ({ kind: "preset", preset, tag, line, presets: ["COMMS"] });
+  it("groups a tag without regard to case and counts its paragraphs", () => {
+    expect(standingFindings([sp("PIM", 1), sp("pim", 3)])).toEqual([{ finding: sp("PIM", 1), paragraphs: 2 }]);
+  });
+  it("keeps first-appearance order and each row's first finding", () => {
+    expect(standingFindings([sp("PIM", 1), sp("JOHNNY", 3), sp("PIM", 5)])).toEqual([
+      { finding: sp("PIM", 1), paragraphs: 2 }, { finding: sp("JOHNNY", 3), paragraphs: 1 },
+    ]);
+  });
+  it("groups presets by preset without regard to case, and an empty preset by its tag", () => {
+    expect(standingFindings([pr("VALE", "BOMMS", 1), pr("PIM", "bomms", 3), pr("VALE", "", 5), pr("PIM", "", 7)])).toEqual([
+      { finding: pr("VALE", "BOMMS", 1), paragraphs: 2 }, { finding: pr("VALE", "", 5), paragraphs: 1 }, { finding: pr("PIM", "", 7), paragraphs: 1 },
+    ]);
+  });
+  it("answers [] for []", () => { expect(standingFindings([])).toEqual([]); });
 });
 
 describe("scriptMarkLegend", () => {

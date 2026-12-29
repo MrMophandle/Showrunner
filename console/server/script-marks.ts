@@ -169,7 +169,9 @@ export function scriptTags(script: string): { tag: string; preset?: string; line
  *  spec §5.6). A tag that is not ready is a finding: `"no-entry"` when the index resolves nothing,
  *  named by the tag in title case, and `"no-voice"` when the index resolves an entry that does not
  *  speak or has no LOCKED voice, named by the entry's display name so that "Add" writes the name
- *  the index knows (ruling R-08, spec §5.7).
+ *  the index knows (ruling R-08, spec §5.7). A `"no-entry"` finding carries `suggest`, the name
+ *  of the one index entry whose slugged name ends with the tag's slug, and no `suggest` when zero
+ *  or several entries do (spec §5.7, 2026-12-28).
  *
  *  **Either finding is silenced by an outline `## Cast` line tagged `speaks` that names the same
  *  character:** the line and the tag slug the same (`slugName`), or both resolve through `castKey`
@@ -197,8 +199,14 @@ export function scriptFindings(script: string, index: CastIndex | undefined, out
     const tagSlug = slugName(mark.tag);
     const declared = outline.some((o) => o.speaks && (o.slug === tagSlug || (key !== undefined && o.key === key)));
     if (!declared) {
-      if (entry === undefined) findings.push({ kind: "speaker", why: "no-entry", tag: mark.tag, name: tagToName(mark.tag), line: mark.line });
-      else if (!(entry.speaks === true && voiceReady(entry))) {
+      if (entry === undefined) {
+        // The one entry whose name ends with the tag's words ("Dock Hand Pim" for `[PIM]`) is
+        // offered as `suggest`; none, or more than one, leaves the key off (spec §5.7, 2026-12-28).
+        const ending = "-" + tagSlug;
+        const matches = Object.values(index.cast).filter((e) => typeof e.name === "string" && slugName(e.name).endsWith(ending));
+        findings.push({ kind: "speaker", why: "no-entry", tag: mark.tag, name: tagToName(mark.tag), line: mark.line,
+          ...(matches.length === 1 ? { suggest: matches[0]!.name } : {}) });
+      } else if (!(entry.speaks === true && voiceReady(entry))) {
         const listed = outline.find((o) => o.key === key);
         findings.push({ kind: "speaker", why: "no-voice", tag: mark.tag, name: listed?.name ?? entry.name, line: mark.line });
       }

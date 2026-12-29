@@ -1,4 +1,4 @@
-import type { BibleRow, BibleState, EpisodeRow, RunStatus, RunView, ScriptMarks, ShowInfo, StepRow } from "../shared/types.js";
+import type { BibleRow, BibleState, EpisodeRow, RunStatus, RunView, ScriptFinding, ScriptMarks, ShowInfo, StepRow } from "../shared/types.js";
 
 /** The client's projections: every judgment the four surfaces make about the data the server
  *  hands them, as functions of their arguments and a clock the caller passes in.
@@ -999,4 +999,24 @@ export function scriptMarkLegend(marks: ScriptMarks): ScriptMarkLegend {
     pauseLine: `pause ${lo}–${hi} s`,
     noPresetsLine: NO_PRESETS_LINE,
   };
+}
+
+/** The script-gate check's findings as the Gate page shows them: one row per name, not per
+ *  paragraph (spec 2026-12-26 §5.7, "One row per name, not per paragraph"). The check answers one
+ *  finding per tagged paragraph, so one unknown tag used in fourteen paragraphs is fourteen
+ *  findings; this groups them into one row with a `paragraphs` count. A speaker finding groups by
+ *  its tag, a preset finding by its preset, and a preset finding whose `preset` is `""` (an over
+ *  mark that names none) by its tag, each without regard to case. Rows keep the order of their
+ *  first finding, and each row's `finding` is that first finding. */
+export function standingFindings(findings: ScriptFinding[]): { finding: ScriptFinding; paragraphs: number }[] {
+  const rows = new Map<string, { finding: ScriptFinding; paragraphs: number }>();
+  for (const finding of findings) {
+    const key = finding.kind === "speaker"
+      ? `speaker:${finding.tag.toLowerCase()}`
+      : finding.preset === "" ? `preset-empty:${finding.tag.toLowerCase()}` : `preset:${finding.preset.toLowerCase()}`;
+    const row = rows.get(key);
+    if (row === undefined) rows.set(key, { finding, paragraphs: 1 });
+    else row.paragraphs += 1;
+  }
+  return [...rows.values()];
 }
